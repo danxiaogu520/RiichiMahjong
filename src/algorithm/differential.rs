@@ -1,0 +1,377 @@
+use std::collections::HashMap;
+
+use super::shanten::reference as distance_ref;
+use super::shape::{is_complete_with, is_kokushi_with, reference as shape_ref, visit_candidates};
+use super::test_support::hand;
+use super::*;
+use crate::core::{GameMode, TileSet, TileType};
+
+fn theoretical(counts: &TileCounts, mask: &[bool; 34]) -> u16 {
+    counts
+        .as_array()
+        .iter()
+        .zip(mask)
+        .filter(|(_, on)| **on)
+        .map(|(&held, _)| u16::from(4 - held))
+        .sum()
+}
+
+fn check_shapes(counts: &TileCounts) {
+    let expected_waits = shape_ref::waits(counts);
+    assert_eq!(waits(counts), expected_waits, "{counts:?}");
+    let expected_bits = std::array::from_fn(|i| expected_waits[i].is_some());
+    assert_eq!(wait_mask(counts).to_bool_array(), expected_bits, "{counts:?}");
+
+    for tile in TileType::all() {
+        let expected = shape_ref::decompose_hand(counts, tile);
+        assert_eq!(decompose_hand(counts, tile), expected, "{counts:?} + {tile}");
+        assert_eq!(is_complete_with(counts, tile), !expected.is_empty());
+        assert_eq!(
+            is_kokushi_with(counts, tile),
+            expected.iter().any(|c| matches!(c.shape, AgariShape::Kokushi { .. }))
+        );
+
+        // Public sort/dedup must not hide duplicate visits in the internal
+        // scoring path. Stopping at the first candidate must call back once.
+        let mut visits = 0;
+        assert!(!visit_candidates(counts, tile, |_| {
+            visits += 1;
+            false
+        }));
+        assert_eq!(visits, expected.len(), "{counts:?} + {tile}");
+        let mut first = 0;
+        let stopped = visit_candidates(counts, tile, |_| {
+            first += 1;
+            true
+        });
+        assert_eq!((stopped, first), (!expected.is_empty(), usize::from(!expected.is_empty())));
+    }
+}
+
+fn check_draw(counts: &TileCounts, tile_set: TileSet) {
+    let expected = distance_ref::shanten(counts, tile_set);
+    let uke = distance_ref::ukeire(counts, tile_set);
+    let imp = distance_ref::improvements(counts, tile_set);
+    let n = theoretical(counts, &uke);
+    let a = DrawAnalysis::new(counts, tile_set).expect("before draw");
+    assert!(DiscardAnalysis::new(counts, tile_set).is_none());
+    assert_eq!(a.counts(), counts);
+    assert_eq!(a.tile_set(), tile_set);
+    assert_eq!(a.shanten(), expected);
+    assert_eq!(shanten(counts, tile_set), expected);
+    assert_eq!(a.theoretical_ukeire_count(), n);
+    assert_eq!(a.ukeire_mask().to_bool_array(), uke);
+    assert_eq!(a.wait_mask(), wait_mask(counts));
+    assert_eq!(a.improvements_mask().to_bool_array(), imp);
+    assert_eq!(ukeire_mask(counts, tile_set).to_bool_array(), uke);
+    assert_eq!(ukeire(counts, tile_set), uke);
+    assert_eq!(improvements_mask(counts, tile_set).to_bool_array(), imp);
+    assert_eq!(improvements(counts, tile_set), imp);
+    check_shapes(counts);
+}
+
+fn check_discard(counts: &TileCounts, tile_set: TileSet) {
+    let a = DiscardAnalysis::new(counts, tile_set).expect("discard decision");
+    assert!(DrawAnalysis::new(counts, tile_set).is_none());
+    assert_eq!(a.counts(), counts);
+    assert_eq!(a.tile_set(), tile_set);
+    assert_eq!(a.shanten(), distance_ref::shanten(counts, tile_set));
+    assert_eq!(shanten(counts, tile_set), a.shanten());
+    assert!(ukeire_mask(counts, tile_set).is_empty());
+    assert!(improvements_mask(counts, tile_set).is_empty());
+    check_shapes(counts);
+
+    let expected_kinds: Vec<_> = tile_set.tile_types().filter(|&t| counts.get(t) != 0).collect();
+    let mut seen = Vec::new();
+    for (kind, child) in a.discards() {
+        seen.push(kind);
+        let mut after = *counts;
+        after.remove(kind).unwrap();
+        let direct = a.after_discard(kind).unwrap();
+        assert_eq!(child.counts(), &after);
+        assert_eq!(direct.counts(), &after);
+        assert_eq!(child.shanten(), distance_ref::shanten(&after, tile_set));
+        let expected = distance_ref::ukeire(&after, tile_set);
+        assert_eq!(child.ukeire_mask().to_bool_array(), expected);
+        assert_eq!(child.theoretical_ukeire_count(), theoretical(&after, &expected));
+        assert_eq!(direct.wait_mask(), child.wait_mask());
+        let expected_waits = shape_ref::waits(&after);
+        assert_eq!(
+            child.wait_mask().to_bool_array(),
+            std::array::from_fn(|i| expected_waits[i].is_some())
+        );
+    }
+    assert_eq!(seen, expected_kinds);
+    if let Some(&first) = seen.first() {
+        let child = a.after_discard(first).unwrap();
+        assert_eq!(
+            child.improvements_mask().to_bool_array(),
+            distance_ref::improvements(child.counts(), tile_set)
+        );
+    }
+    for kind in TileType::all().filter(|&t| counts.get(t) == 0) {
+        assert!(a.after_discard(kind).is_none());
+    }
+    assert_eq!(a.counts(), counts);
+}
+
+#[test]
+fn boundary_special_ambiguous_and_improvement_cases() {
+    for notation in [
+        "1m", "7z", "1111m", "1111z", "1113m", "333m5p", "135m1z",
+        "111123m1z", "23456m55p", "333444m4456p", "123456789m4456p",
+        "1122334455667m", "1112345678999m", "1112234567999m",
+        "1122m3344p5566s1z", "1111m22p33s44556z",
+        "119m19p19s123456z", "19m19p19s1234567z",
+    ] {
+        check_draw(&hand(notation), TileSet::FourPlayer);
+    }
+    for notation in [
+        "1m", "9m", "7z", "1111m", "11119999m111p55s", "1199m1122p3344s1z",
+        "111999m23456p55s", "1112345678999p", "119m19p19s123456z", "19m19p19s1234567z",
+    ] {
+        check_draw(&hand(notation), TileSet::ThreePlayer);
+    }
+    for notation in [
+        "11m", "12z", "1111m1p", "111123m11z", "11223344556677m",
+        "119m19p19s1234567z", "1122m3344p5566s11z",
+    ] {
+        check_discard(&hand(notation), TileSet::FourPlayer);
+    }
+    for notation in [
+        "11m", "19m", "11119999m111p555s", "119m19p19s1234567z", "1199m2233p4455s11z",
+    ] {
+        check_discard(&hand(notation), TileSet::ThreePlayer);
+    }
+    for notation in ["", "123m", "123456m", "123456789m", "123456789m123p"] {
+        let counts = hand(notation);
+        assert!(DrawAnalysis::new(&counts, TileSet::FourPlayer).is_none());
+        assert!(DiscardAnalysis::new(&counts, TileSet::FourPlayer).is_none());
+        assert_eq!(shanten(&counts, TileSet::FourPlayer), i8::MAX);
+        assert!(ukeire_mask(&counts, TileSet::FourPlayer).is_empty());
+        assert!(improvements_mask(&counts, TileSet::FourPlayer).is_empty());
+        check_shapes(&counts);
+    }
+}
+
+fn random_hand(state: &mut u64, length: usize, tile_set: TileSet) -> TileCounts {
+    let mut deck: Vec<u8> = tile_set.tiles().map(|tile| tile.id()).collect();
+    let mut counts = [0; 34];
+    for i in 0..length {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        let j = i + (*state % (deck.len() - i) as u64) as usize;
+        deck.swap(i, j);
+        counts[usize::from(deck[i] / 4)] += 1;
+    }
+    TileCounts::from_array(counts).unwrap()
+}
+
+#[test]
+fn seeded_draws_discards_and_short_open_hands() {
+    let mut seed = 0x6d61_686a_6f6e_6701;
+    for tile_set in [TileSet::FourPlayer, TileSet::ThreePlayer] {
+        for length in [1, 4, 7, 10, 13] {
+            for _ in 0..12 {
+                check_draw(&random_hand(&mut seed, length, tile_set), tile_set);
+                check_discard(&random_hand(&mut seed, length + 1, tile_set), tile_set);
+            }
+        }
+    }
+}
+
+fn all_four(tile_set: TileSet, mut visit: impl FnMut(TileCounts)) {
+    let types: Vec<usize> = tile_set.tile_types().map(|t| t.index()).collect();
+    for (ai, &a) in types.iter().enumerate() {
+        for (bi, &b) in types.iter().enumerate().skip(ai) {
+            for (ci, &c) in types.iter().enumerate().skip(bi) {
+                for &d in &types[ci..] {
+                    let mut counts = [0; 34];
+                    for index in [a, b, c, d] {
+                        counts[index] += 1;
+                    }
+                    visit(TileCounts::from_array(counts).unwrap());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn canonical_agari_choices_and_scalar_projections() {
+    use super::evaluation::tests::fixture;
+    use crate::rules::{AkaDora, GameConfig, GameLength};
+
+    let mut rules = GameConfig::majsoul(GameMode::FourPlayer, GameLength::Hanchan).agari;
+    rules.aka_dora = AkaDora::Disabled;
+    let ctx = AgariContext {
+        mode: GameMode::FourPlayer,
+        round_wind: TileType::EAST,
+        seat_wind: TileType::SOUTH,
+        method: AgariMethod::Ron,
+        riichi: AgariRiichi::None,
+        kita: vec![],
+        dora_indicators: vec![],
+        ura_indicators: vec![],
+    };
+    for (before, win, calls, pair, placement) in [
+        ("123456789m4456p", "4p", &[][..], TileType::PIN_4, AgariTilePlacement::Group(3)),
+        ("1122334455667m", "7m", &[][..], TileType::MAN_1, AgariTilePlacement::Group(2)),
+        ("23456m55p", "4m", &["p555z", "p666z"][..], TileType::PIN_5, AgariTilePlacement::Group(0)),
+        ("333444m4456p", "4p", &["p222m"][..], TileType::PIN_4, AgariTilePlacement::Pair),
+    ] {
+        let (hand, melds, tile) = fixture(before, win, calls);
+        let info = agari_info(&hand, &melds, tile, &ctx, &rules).unwrap();
+        assert!(matches!(info.candidate.shape, AgariShape::Standard { pair: p, .. } if p == pair));
+        assert_eq!(info.candidate.placement, placement, "{before}");
+        assert_eq!(agari_base_points(&hand, &melds, tile, &ctx, &rules), Ok(info.base_points()));
+        assert_eq!(can_agari(&hand, &melds, tile, &ctx, &rules), Ok(true));
+    }
+}
+
+#[test]
+fn overlapping_input_method_and_shape_errors_follow_the_detailed_api() {
+    use super::evaluation::tests::fixture;
+    use crate::rules::{GameConfig, GameLength};
+
+    let mut rules = GameConfig::majsoul(GameMode::FourPlayer, GameLength::Hanchan).agari;
+    rules.kokushi_rob_ankan = false;
+    let (hand, melds, win) = fixture("123m456p789s46m22p", "7z", &[]);
+    let mut ctx = AgariContext {
+        mode: GameMode::FourPlayer,
+        round_wind: TileType::HAKU,
+        seat_wind: TileType::SOUTH,
+        method: AgariMethod::RobAnkan,
+        riichi: AgariRiichi::None,
+        kita: vec![],
+        dora_indicators: vec![win; 6],
+        ura_indicators: vec![],
+    };
+    let check = |ctx: &AgariContext, rules: &crate::rules::AgariRules, error: AgariError| {
+        assert_eq!(agari_info(&hand, &melds, win, ctx, rules), Err(error.clone()));
+        assert_eq!(agari_base_points(&hand, &melds, win, ctx, rules), Err(error.clone()));
+        let expected = match error {
+            AgariError::InvalidInput(e) => Err(e),
+            _ => Ok(false),
+        };
+        assert_eq!(can_agari(&hand, &melds, win, ctx, rules), expected);
+    };
+    check(&ctx, &rules, AgariError::InvalidInput(AgariInputError::RoundWind(TileType::HAKU)));
+    ctx.round_wind = TileType::EAST;
+    check(&ctx, &rules, AgariError::InvalidInput(AgariInputError::TooManyIndicators { omote: 6, ura: 0 }));
+    ctx.dora_indicators.truncate(1);
+    check(&ctx, &rules, AgariError::ForbiddenMethod(AgariMethod::RobAnkan));
+    rules.kokushi_rob_ankan = true;
+    check(&ctx, &rules, AgariError::InvalidInput(AgariInputError::DuplicateTile(win)));
+    ctx.dora_indicators.clear();
+    check(&ctx, &rules, AgariError::NotComplete);
+}
+
+#[test]
+fn ron_shape_fact_survives_furiten_no_yaku_and_physical_input_errors() {
+    use super::evaluation::tests::fixture;
+    use crate::rules::{GameConfig, GameLength};
+
+    let rules = GameConfig::majsoul(GameMode::FourPlayer, GameLength::Hanchan).agari;
+    let (hand, melds, win) = fixture("123m456p789s46m22p", "5m", &[]);
+    let counts = TileCounts::from_hand(&hand).unwrap();
+    let mut ctx = AgariContext {
+        mode: GameMode::FourPlayer,
+        round_wind: TileType::EAST,
+        seat_wind: TileType::SOUTH,
+        method: AgariMethod::Ron,
+        riichi: AgariRiichi::None,
+        kita: vec![],
+        dora_indicators: vec![],
+        ura_indicators: vec![],
+    };
+    let facts = |ctx: &AgariContext, furiten| {
+        super::evaluation::ron_agari_view(&hand, &melds, &counts, win, &ctx.into(), &rules, furiten)
+    };
+    assert_eq!(facts(&ctx, false), (true, false));
+    ctx.riichi = AgariRiichi::Normal { ippatsu: false };
+    assert_eq!(facts(&ctx, false), (true, true));
+    assert_eq!(facts(&ctx, true), (true, false));
+    ctx.ura_indicators.push(win);
+    assert_eq!(facts(&ctx, false), (true, false));
+    assert_eq!(can_agari(&hand, &melds, win, &ctx, &rules), Err(AgariInputError::DuplicateTile(win)));
+}
+
+struct FourAnswer {
+    shanten: i8,
+    ukeire: [bool; 34],
+    copies: u16,
+}
+
+fn check_all_four_multisets(tile_set: TileSet, expected_count: usize) {
+    let mut answers = HashMap::with_capacity(expected_count);
+    all_four(tile_set, |counts| {
+        let ukeire = distance_ref::ukeire(&counts, tile_set);
+        answers.insert(
+            counts,
+            FourAnswer {
+                shanten: distance_ref::shanten(&counts, tile_set),
+                copies: theoretical(&counts, &ukeire),
+                ukeire,
+            },
+        );
+    });
+    assert_eq!(answers.len(), expected_count);
+
+    all_four(tile_set, |counts| {
+        let expected = &answers[&counts];
+        assert_eq!(shanten(&counts, tile_set), expected.shanten);
+        let analysis = DrawAnalysis::new(&counts, tile_set).unwrap();
+        assert_eq!(analysis.shanten(), expected.shanten);
+        assert_eq!(analysis.theoretical_ukeire_count(), expected.copies);
+        assert_eq!(analysis.ukeire_mask().to_bool_array(), expected.ukeire);
+        assert_eq!(ukeire(&counts, tile_set), expected.ukeire);
+
+        let mut imp = [false; 34];
+        for draw in tile_set.tile_types() {
+            if expected.ukeire[draw.index()] {
+                continue;
+            }
+            let mut drawn = counts;
+            if drawn.add(draw).is_none() {
+                continue;
+            }
+            imp[draw.index()] = tile_set.tile_types().any(|discard| {
+                if discard == draw || counts.get(discard) == 0 {
+                    return false;
+                }
+                let mut after = drawn;
+                after.remove(discard).unwrap();
+                let next = &answers[&after];
+                next.shanten == expected.shanten && next.copies > expected.copies
+            });
+        }
+        assert_eq!(improvements(&counts, tile_set), imp, "{tile_set:?} {counts:?}");
+
+        let detailed = waits(&counts);
+        let mask = wait_mask(&counts);
+        assert_eq!(analysis.wait_mask(), mask);
+        for kind in tile_set.tile_types() {
+            let candidates = shape_ref::decompose_hand(&counts, kind);
+            assert_eq!(decompose_hand(&counts, kind), candidates, "{counts:?} + {kind}");
+            let mut kinds: Vec<_> = candidates.iter().map(|c| c.wait_kind(kind).unwrap()).collect();
+            kinds.sort_unstable();
+            kinds.dedup();
+            assert_eq!(mask.contains(kind), !kinds.is_empty());
+            assert_eq!(
+                detailed[kind.index()].as_ref().map(|w| w.kinds.as_slice()),
+                (!kinds.is_empty()).then_some(kinds.as_slice()),
+                "{counts:?} + {kind}"
+            );
+        }
+    });
+}
+
+/// Exhaustive 4-tile multisets across all 34 types (66,045) in Full mode
+/// and all 27 types (27,405) in Sanma mode against the independent reference DP.
+#[test]
+fn every_four_tile_multiset_against_the_original_algorithms() {
+    check_all_four_multisets(TileSet::FourPlayer, 66_045);
+    check_all_four_multisets(TileSet::ThreePlayer, 27_405);
+}

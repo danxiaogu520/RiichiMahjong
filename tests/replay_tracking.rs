@@ -1,0 +1,407 @@
+use riichi_mahjong::core::{Action, GameMode, Meld, Response, Seat, TileType};
+use riichi_mahjong::engine::{EventTracker, FuritenState, TrackedKan, TrackedTurn};
+use riichi_mahjong::mjai::{decode_jsonl, Event};
+use riichi_mahjong::replay::{mjai as replay_mjai, LegalityWarning, ReplayError};
+use riichi_mahjong::rules::{GameConfig, GameLength};
+
+fn apply_events(tracker: &mut EventTracker, jsonl: &str) {
+    for event in decode_jsonl(jsonl).unwrap() {
+        tracker
+            .apply_mjai_event(&event)
+            .unwrap_or_else(|error| panic!("{event:?}: {error}"));
+    }
+}
+
+#[test]
+fn majsoul_accepts_a_dealer_with_fourteen_tiles_and_no_separate_draw() {
+    let events = r#"
+{"type":"start_kyoku","bakaze":"E","dora_marker":"F","kyoku":1,"honba":0,"kyotaku":0,"oya":0,"scores":[25000,25000,25000,25000],"tehais":[["1p","1p","9p","9p","9p","9s","9s","9s","W","W","C","C","C","1p"],["?","?","?","?","?","?","?","?","?","?","?","?","?"],["?","?","?","?","?","?","?","?","?","?","?","?","?"],["?","?","?","?","?","?","?","?","?","?","?","?","?"]]}
+{"type":"hora","actor":0,"target":0,"deltas":[144000,-48000,-48000,-48000]}
+{"type":"end_kyoku"}
+"#;
+    let replay = replay_mjai::parse_jsonl(events).unwrap();
+    let audit = replay.audit_strict(None).unwrap();
+    let result = &audit.rounds[0].settlement;
+    assert!(result.is_verified(), "{result:?}");
+    let result = result.calculated.as_ref().unwrap();
+    assert_eq!(result.winners[0].info.scoring_tile, Some(TileType::WEST));
+    assert_eq!(result.winners[0].info.base_points(), 24_000);
+
+    let without_deltas = events.replace(",\"deltas\":[144000,-48000,-48000,-48000]", "");
+    let replay = replay_mjai::parse_jsonl(&without_deltas).unwrap();
+    let audit = replay.audit_strict(None).unwrap();
+    let settlement = &audit.rounds[0].settlement;
+    assert!(settlement.calculated.is_some());
+    assert!(settlement.unavailable.iter().any(|s| s.contains("point deltas")));
+    assert!(!settlement.is_verified());
+}
+
+#[test]
+fn ordinary_wait_on_an_ankan_does_not_make_the_riichi_winner_furiten() {
+    let mut events = vec![Event::StartKyoku {
+        bakaze: "E".into(),
+        dora_marker: "3m".into(),
+        kyoku: 1,
+        honba: 0,
+        kyotaku: 0,
+        oya: 0,
+        scores: vec![25_000; 4],
+        tehais: vec![
+            vec!["?".into(); 13],
+            "2m 2m 1p 2p 3p 5p 6p 2s 2s 2s 4s 5sr 5s".split_whitespace().map(str::to_owned).collect(),
+            "4p 4p 4p 7m 8m 9m 7s 8s 9s S S F F".split_whitespace().map(str::to_owned).collect(),
+            vec!["?".into(); 13],
+        ],
+    }];
+    events.extend(decode_jsonl(r#"
+{"type":"tsumo","actor":0,"pai":"E"}
+{"type":"dahai","actor":0,"pai":"E","tsumogiri":false}
+{"type":"tsumo","actor":1,"pai":"2m"}
+{"type":"reach","actor":1}
+{"type":"dahai","actor":1,"pai":"4s","tsumogiri":false}
+{"type":"reach_accepted","actor":1}
+{"type":"tsumo","actor":2,"pai":"4p"}
+{"type":"ankan","actor":2,"consumed":["4p","4p","4p","4p"]}
+{"type":"dora","dora_marker":"5m"}
+{"type":"tsumo","actor":2,"pai":"7p"}
+{"type":"dahai","actor":2,"pai":"7p","tsumogiri":true}
+{"type":"hora","actor":1,"target":2,"pai":"7p","deltas":[0,6200,-5200,0],"ura_markers":["7m","9s"]}
+{"type":"end_kyoku"}
+"#).unwrap());
+    let replay = replay_mjai::from_events(events).unwrap();
+    let audit = replay.audit_strict(None).unwrap();
+    assert!(audit.rounds[0].settlement.is_verified());
+}
+
+fn sanma_opening() -> Event {
+    Event::StartKyoku {
+        bakaze: "E".into(),
+        dora_marker: "C".into(),
+        kyoku: 1,
+        honba: 0,
+        kyotaku: 0,
+        oya: 0,
+        scores: vec![35_000; 3],
+        tehais: [
+            "1m 9m 1p 2p 3p 4p 6p 7p 8p 9p E S W",
+            "5p 5p 1s 1s 2s 3s 4s 5s 6s 7s 8s 9s P",
+            "9m 9m 2p 3p 4p 6p 7p 8p 1s 2s 3s F F",
+        ]
+        .map(|hand| hand.split_whitespace().map(str::to_owned).collect())
+        .into(),
+    }
+}
+
+const RED_FIVE_DISCARD: &str = r#"
+{"type":"tsumo","actor":0,"pai":"5pr"}
+{"type":"dahai","actor":0,"pai":"5pr","tsumogiri":true}
+"#;
+
+const RED_FIVE_PON: &str = r#"
+{"type":"pon","actor":1,"target":0,"pai":"5pr","consumed":["5p","5p"]}
+"#;
+
+#[test]
+fn sanma_replay_preserves_pon_identity_through_kakan_and_kita() {
+    let config = GameConfig::tenhou(GameMode::ThreePlayer, GameLength::Tonpuu);
+    let aka = config.agari.aka_dora;
+    let mut tracker = EventTracker::new(config).unwrap();
+    tracker.apply_mjai_event(&sanma_opening()).unwrap();
+    apply_events(&mut tracker, RED_FIVE_DISCARD);
+
+    let called = tracker.round().unwrap().players[Seat::EAST]
+        .discards
+        .as_slice()[0]
+        .tile;
+    assert!(aka.is_aka(called));
+    let responses = tracker.legal_responses(Seat::SOUTH).unwrap();
+    let tiles = responses
+        .iter()
+        .find_map(|response| match response {
+            Response::Pon { tiles } => Some(*tiles),
+            _ => None,
+        })
+        .expect("the discarded red five can be called");
+    let pon = Meld::pon(tiles, called, Seat::EAST).unwrap();
+
+    apply_events(&mut tracker, RED_FIVE_PON);
+    let round = tracker.round().unwrap();
+    assert_eq!(round.players[Seat::SOUTH].melds.as_slice(), std::slice::from_ref(&pon));
+    assert_eq!(round.players[Seat::SOUTH].concealed_count, 11);
+    let reference = round.players[Seat::EAST].discards.as_slice()[0]
+        .called_by
+        .unwrap();
+    assert_eq!((reference.seat, reference.meld_index), (Seat::SOUTH, 0));
+    assert!(matches!(
+        round.turn,
+        TrackedTurn::AfterCall {
+            seat: Seat::SOUTH,
+            ..
+        }
+    ));
+
+    apply_events(
+        &mut tracker,
+        r#"
+{"type":"dahai","actor":1,"pai":"P","tsumogiri":false}
+{"type":"tsumo","actor":2,"pai":"1s"}
+{"type":"dahai","actor":2,"pai":"1s","tsumogiri":true}
+{"type":"pon","actor":1,"target":2,"pai":"1s","consumed":["1s","1s"]}
+{"type":"dahai","actor":1,"pai":"9s","tsumogiri":false}
+{"type":"tsumo","actor":2,"pai":"8s"}
+{"type":"dahai","actor":2,"pai":"8s","tsumogiri":true}
+{"type":"tsumo","actor":0,"pai":"W"}
+{"type":"dahai","actor":0,"pai":"W","tsumogiri":true}
+{"type":"tsumo","actor":1,"pai":"5p"}
+"#,
+    );
+    let round = tracker.round().unwrap();
+    let other_pon = round.players[Seat::SOUTH].melds.as_slice()[1].clone();
+    let TrackedTurn::AfterDraw {
+        drawn_tile: Some(added),
+        rinshan: false,
+        ..
+    } = round.turn
+    else {
+        panic!("expected the fourth five to be a regular draw");
+    };
+    assert_eq!(added.tile_type(), TileType::PIN_5);
+    assert!(tracker
+        .legal_actions(Seat::SOUTH)
+        .unwrap()
+        .contains(&Action::Kakan {
+            meld_index: 0,
+            tile: added,
+        }));
+
+    apply_events(
+        &mut tracker,
+        r#"
+{"type":"kakan","actor":1,"pai":"5p","consumed":["5p","5p","5pr"]}
+{"type":"dora","dora_marker":"7s"}
+"#,
+    );
+    let round = tracker.round().unwrap();
+    let south = &round.players[Seat::SOUTH];
+    assert_eq!(
+        south.melds.as_slice(),
+        [pon.upgrade_to_kakan(added).unwrap(), other_pon]
+    );
+    assert_eq!(round.kan_count(), 1);
+    assert_eq!(south.concealed_count, 7);
+    assert_eq!(south.hand.as_ref().unwrap().len(), 7);
+    assert_eq!(
+        round.players[Seat::EAST].discards.as_slice()[0].called_by,
+        Some(reference)
+    );
+    assert_eq!(round.dora_indicators.len(), 2);
+    assert!(matches!(
+        round.turn,
+        TrackedTurn::OfferedKan {
+            seat: Seat::SOUTH,
+            proposal: TrackedKan::Kakan { tile, meld_index: 0, .. },
+            committed: true,
+        } if tile == added
+    ));
+    let live_before_replacements = round.live_remaining;
+
+    apply_events(&mut tracker, r#"{"type":"tsumo","actor":1,"pai":"N"}"#);
+    let round = tracker.round().unwrap();
+    let TrackedTurn::AfterDraw {
+        seat: Seat::SOUTH,
+        drawn_tile: Some(north),
+        rinshan: true,
+    } = round.turn
+    else {
+        panic!("the kan must be followed by a replacement draw");
+    };
+    assert_eq!(north.tile_type(), TileType::NORTH);
+    assert!(tracker
+        .legal_actions(Seat::SOUTH)
+        .unwrap()
+        .contains(&Action::Kita(north)));
+
+    apply_events(&mut tracker, r#"{"type":"kita","actor":1,"pai":"N"}"#);
+    let round = tracker.round().unwrap();
+    let south = &round.players[Seat::SOUTH];
+    assert_eq!(south.kita.as_slice(), [north]);
+    assert_eq!(south.concealed_count, 7);
+    assert!(!south.hand.as_ref().unwrap().contains(north));
+    assert_eq!(round.kan_count(), 1);
+    assert!(matches!(round.turn, TrackedTurn::OfferedKita {
+        seat: Seat::SOUTH, tile, committed: true,
+    } if tile == north));
+
+    apply_events(&mut tracker, r#"{"type":"tsumo","actor":1,"pai":"E"}"#);
+    let round = tracker.round().unwrap();
+    assert!(matches!(
+        round.turn,
+        TrackedTurn::AfterDraw {
+            seat: Seat::SOUTH,
+            rinshan: true,
+            ..
+        }
+    ));
+    assert_eq!(
+        round.rinshan_remaining,
+        GameMode::ThreePlayer.rinshan_count() - 2
+    );
+    assert_eq!(round.live_remaining, live_before_replacements - 2);
+    assert_eq!(round.players[Seat::SOUTH].concealed_count, 8);
+    assert_eq!(round.dora_indicators.len(), 2);
+}
+
+#[test]
+fn seat_replay_tracks_passed_ron_and_own_discard_furiten() {
+    let config = GameConfig::majsoul(GameMode::FourPlayer, GameLength::Tonpuu);
+    let mut tracker = EventTracker::for_seat(config, Seat::SOUTH).unwrap();
+    tracker
+        .apply_mjai_event(&Event::StartKyoku {
+            bakaze: "E".into(),
+            dora_marker: "N".into(),
+            kyoku: 3,
+            honba: 0,
+            kyotaku: 0,
+            oya: 2,
+            scores: vec![25_000; 4],
+            tehais: (0..4)
+                .map(|seat| {
+                    if seat == 1 {
+                        "2m 3m 1p 2p 3p 1s 2s 3s P P P 5s 5s"
+                            .split_whitespace()
+                            .map(str::to_owned)
+                            .collect()
+                    } else {
+                        vec!["?".into(); 13]
+                    }
+                })
+                .collect(),
+        })
+        .unwrap();
+
+    apply_events(
+        &mut tracker,
+        r#"
+{"type":"tsumo","actor":2,"pai":"?"}
+{"type":"dahai","actor":2,"pai":"1m","tsumogiri":true}
+"#,
+    );
+    let waits = tracker.waits(Seat::SOUTH).unwrap();
+    assert_eq!(
+        waits.iter().collect::<Vec<_>>(),
+        [TileType::MAN_1, TileType::MAN_4]
+    );
+    assert!(tracker.round().unwrap().players[Seat::WEST].hand.is_none());
+    assert!(tracker
+        .legal_responses(Seat::SOUTH)
+        .unwrap()
+        .contains(&Response::Ron));
+
+    apply_events(
+        &mut tracker,
+        r#"
+{"type":"tsumo","actor":3,"pai":"?"}
+{"type":"dahai","actor":3,"pai":"4m","tsumogiri":true}
+"#,
+    );
+    assert_eq!(
+        tracker.round().unwrap().players[Seat::SOUTH].furiten,
+        FuritenState {
+            temporary: true,
+            ..FuritenState::default()
+        }
+    );
+    assert!(tracker.legal_responses(Seat::SOUTH).is_none());
+
+    apply_events(
+        &mut tracker,
+        r#"
+{"type":"tsumo","actor":0,"pai":"?"}
+{"type":"dahai","actor":0,"pai":"8m","tsumogiri":true}
+{"type":"tsumo","actor":1,"pai":"1m"}
+"#,
+    );
+    assert_eq!(
+        tracker.round().unwrap().players[Seat::SOUTH].furiten,
+        FuritenState::default()
+    );
+    assert!(tracker
+        .legal_actions(Seat::SOUTH)
+        .unwrap()
+        .contains(&Action::Tsumo));
+
+    apply_events(
+        &mut tracker,
+        r#"
+{"type":"dahai","actor":1,"pai":"1m","tsumogiri":true}
+{"type":"tsumo","actor":2,"pai":"?"}
+{"type":"dahai","actor":2,"pai":"4m","tsumogiri":true}
+"#,
+    );
+    assert_eq!(tracker.waits(Seat::SOUTH), Some(waits));
+    assert_eq!(
+        tracker.round().unwrap().players[Seat::SOUTH].furiten,
+        FuritenState {
+            discard: true,
+            ..FuritenState::default()
+        }
+    );
+    assert!(tracker.legal_responses(Seat::SOUTH).is_none());
+}
+
+#[test]
+fn audit_orders_legality_warnings_and_locates_a_broken_call() {
+    let mut events = vec![sanma_opening()];
+    events.extend(decode_jsonl(RED_FIVE_DISCARD).unwrap());
+    events.extend(decode_jsonl(RED_FIVE_PON).unwrap());
+    events.extend(
+        decode_jsonl(
+            r#"
+{"type":"reach","actor":1}
+{"type":"dahai","actor":1,"pai":"P","tsumogiri":false}
+{"type":"tsumo","actor":2,"pai":"8s"}
+{"type":"hora","actor":2,"target":2,"pai":"8s"}
+{"type":"end_kyoku"}
+"#,
+        )
+        .unwrap(),
+    );
+    let replay = replay_mjai::from_events(events).unwrap();
+    let audit = replay.audit(None).unwrap();
+    assert_eq!(audit.total_events(), 9);
+    assert_eq!(audit.rounds[0].calls_checked, 1);
+    assert_eq!(audit.rounds[0].riichi_checked, 1);
+    assert!(!audit.is_strictly_legal());
+    let warning = LegalityWarning {
+        round_index: 0,
+        event_index: 5,
+        detail: format!(
+            "riichi discard `P` by {:?} not in legal actions",
+            Seat::SOUTH
+        ),
+    };
+    let warnings = audit.warnings().collect::<Vec<_>>();
+    assert_eq!(warnings.len(), 2);
+    assert_eq!(warnings[0], &warning);
+    assert_eq!((warnings[1].round_index, warnings[1].event_index), (0, 7));
+    assert!(warnings[1]
+        .detail
+        .starts_with(&format!("tsumo by {:?} not in legal actions", Seat::WEST)));
+    assert_eq!(
+        replay.audit_strict(None),
+        Err(ReplayError::Format(format!(
+            "round 0 event 5: {}",
+            warning.detail
+        )))
+    );
+
+    let mut broken = replay;
+    let Event::Pon { target, .. } = &mut broken.rounds[0].events[3] else {
+        panic!("expected a pon at event 3");
+    };
+    *target = 2;
+    assert_eq!(broken.audit(None), Err(ReplayError::Format(format!(
+        "round 0 event 3: inconsistent table state: open call target {:?} differs from last discarder {:?}",
+        Seat::WEST, Seat::EAST,
+    ))));
+}

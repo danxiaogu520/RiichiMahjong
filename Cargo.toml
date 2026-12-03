@@ -1,3 +1,77 @@
-[workspace]
-members = ["crates/*"]
-resolver = "2"
+[package]
+name = "riichi-mahjong"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Comprehensive 4-player and 3-player (sanma) Riichi Mahjong engine, shanten/scoring algorithms, 18 rule presets, replay parsers, and Mortal AI adapter"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/danxiaogu520/RiichiMahjong"
+documentation = "https://docs.rs/riichi-mahjong"
+keywords = ["mahjong", "riichi", "game-engine", "mjai", "tenhou"]
+categories = ["games", "game-development", "algorithms"]
+exclude = [
+    "/.github/**",
+    "/tools/**",
+    "src/**/README.md",
+    "**/__pycache__/**",
+    "*.pyc",
+]
+
+[features]
+default = ["record", "mjai"]
+full = ["record", "mjai", "replay", "runner", "mortal"]
+
+# Event-sourced game records, JSON/JSONL codecs, SHA-256 semantic fingerprints, and single-seat projections.
+record = ["dep:serde_json", "dep:sha2"]
+
+# MJAI JSONL protocol types, tile conversion, and `EventTracker::apply_mjai_event`.
+mjai = ["dep:serde_json", "dep:flate2"]
+
+# Multi-platform replay parsers (Tenhou XML/JSON, Mahjong Soul Protobuf/JSON, Riichi City JSON, MJAI)
+# plus legality and settlement auditing.
+replay = ["record", "mjai", "dep:flate2", "dep:prost", "dep:quick-xml"]
+
+# Asynchronous Tokio game runner with durable record store hooks and seat update streams.
+runner = ["record", "dep:tokio"]
+
+# Mortal AI / external MJAI stdio bot adapter (adds Tokio process, I/O, and timer support).
+mortal = ["runner", "mjai", "tokio/process", "tokio/io-util", "tokio/time"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", optional = true }
+sha2 = { version = "0.11", optional = true }
+flate2 = { version = "1", optional = true }
+prost = { version = "0.14", optional = true }
+quick-xml = { version = "0.39", optional = true }
+tokio = { version = "1", optional = true, features = ["rt", "sync"] }
+
+[dev-dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[[bench]]
+name = "algorithm_perf"
+harness = false
+required-features = ["record"]
+
+[[test]]
+name = "replay_import"
+required-features = ["replay"]
+
+[[test]]
+name = "replay_parsers"
+required-features = ["replay"]
+
+[[test]]
+name = "replay_tracking"
+required-features = ["replay"]
+
+[[test]]
+name = "mortal_integration"
+required-features = ["mortal", "replay"]

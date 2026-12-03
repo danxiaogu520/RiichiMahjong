@@ -1,5 +1,0 @@
-/* 样式入口：按层引入，tokens 最先，页面样式最后 */
-@import "./styles/tokens.css";
-@import "./styles/base.css";
-@import "./styles/pages.css";
-@import "./styles/table.css";

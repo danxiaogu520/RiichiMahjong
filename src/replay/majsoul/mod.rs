@@ -1,0 +1,9 @@
+//! Native Mahjong Soul replay parser supporting both Protobuf (`ResGameRecord` / `Wrapper` /
+//! `GameDetailRecords`, v0 `records` and v210715 `actions`) and decoded JSON (plain or gzip).
+
+mod convert;
+mod json;
+mod proto;
+
+pub use json::{parse_json, parse_json_bytes};
+pub use proto::parse_protobuf;

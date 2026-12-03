@@ -1,12 +1,16 @@
 # Rust build output
 /target/
 **/target/
+/tables.sqlite3*
+/platform.sqlite3*
 
 # Local environments and generated tooling state
 /.venv/
 /.mimocode/
 /.agents/
 /.codex/
+__pycache__/
+*.pyc
 
 # IDE
 .idea/

@@ -1,0 +1,95 @@
+name: Rust tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Run full test suite
+        run: cargo +stable test --all-features --locked
+      - name: Run minimal core tests
+        run: cargo +stable test --no-default-features --locked
+      - name: Check individual feature flags
+        shell: bash
+        run: |
+          for feat in record mjai replay runner mortal; do
+            cargo +stable check --all-targets --no-default-features --features "$feat" --locked
+          done
+
+  lint-and-package:
+    name: Clippy, docs, and packaging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install stable Rust with clippy
+        run: rustup toolchain install stable --profile minimal --component clippy
+      - name: Clippy (all features)
+        run: cargo +stable clippy --all-targets --all-features --locked -- -D warnings
+      - name: Clippy (no default features)
+        run: cargo +stable clippy --all-targets --no-default-features --locked -- -D warnings
+      - name: Check rustdoc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo +stable doc --no-deps --all-features --locked
+          cargo +stable doc --no-deps --no-default-features --locked
+      - name: Verify crate package
+        run: cargo +stable package --locked
+
+  msrv:
+    name: MSRV (1.88.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install MSRV toolchain
+        run: rustup toolchain install 1.88.0 --profile minimal
+      - name: Check MSRV compatibility
+        run: |
+          cargo +1.88.0 check --all-targets --all-features --locked
+          cargo +1.88.0 check --all-targets --no-default-features --locked
+
+  benchmark:
+    name: Record algorithm performance
+    runs-on: ubuntu-24.04
+    env:
+      BENCH_TOOLCHAIN: '1.100.0'
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install benchmark Rust toolchain
+        run: rustup toolchain install "$BENCH_TOOLCHAIN" --profile minimal
+      - name: Run algorithm benchmarks
+        shell: bash
+        run: |
+          {
+            printf 'Commit: %s\nRunner: %s %s\nImage: %s %s\n' \
+              "$GITHUB_SHA" "$RUNNER_OS" "$RUNNER_ARCH" \
+              "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+            rustc "+$BENCH_TOOLCHAIN" -Vv
+            lscpu
+          } > algorithm-perf.txt
+          cargo "+$BENCH_TOOLCHAIN" bench --locked --bench algorithm_perf 2>&1 |
+            tee -a algorithm-perf.txt
+      - name: Upload performance results
+        uses: actions/upload-artifact@v7
+        with:
+          name: algorithm-perf-${{ github.run_id }}-${{ github.run_attempt }}
+          path: algorithm-perf.txt
+          if-no-files-found: error

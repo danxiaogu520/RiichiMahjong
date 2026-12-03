@@ -1,0 +1,104 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run verification and cargo publish --dry-run without publishing'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install stable Rust with clippy
+        run: rustup toolchain install stable --profile minimal --component clippy
+      - name: Verify tag matches Cargo.toml version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          crate_version="$(cargo +stable metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
+          echo "Tag version:   $tag_version"
+          echo "Crate version: $crate_version"
+          if [ "$tag_version" != "$crate_version" ]; then
+            echo "::error::Tag version ($tag_version) does not match Cargo.toml version ($crate_version)"
+            exit 1
+          fi
+      - name: Run tests (all features)
+        run: cargo +stable test --all-features --locked
+      - name: Run tests (no default features)
+        run: cargo +stable test --no-default-features --locked
+      - name: Clippy
+        run: |
+          cargo +stable clippy --all-targets --all-features --locked -- -D warnings
+          cargo +stable clippy --all-targets --no-default-features --locked -- -D warnings
+      - name: Check rustdoc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo +stable doc --no-deps --all-features --locked
+          cargo +stable doc --no-deps --no-default-features --locked
+      - name: Dry-run package & publish
+        run: cargo +stable publish --dry-run --locked
+
+  publish:
+    name: Publish to crates.io
+    needs: verify
+    if: github.event_name == 'push' || inputs.dry_run == false
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Detect crates.io auth mode
+        id: auth-mode
+        shell: bash
+        env:
+          BOOTSTRAP_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -n "$BOOTSTRAP_TOKEN" ]; then
+            echo "use_static_token=true" >> "$GITHUB_OUTPUT"
+            echo "Using CARGO_REGISTRY_TOKEN secret (initial bootstrap publish)."
+          else
+            echo "use_static_token=false" >> "$GITHUB_OUTPUT"
+            echo "Using crates.io Trusted Publishing (OIDC)."
+          fi
+      - name: Authenticate with crates.io (Trusted Publishing)
+        id: auth
+        if: steps.auth-mode.outputs.use_static_token != 'true'
+        uses: rust-lang/crates-io-auth-action@v1
+      - name: Publish crate
+        run: cargo +stable publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.auth.outputs.token }}
+
+  github-release:
+    name: Create GitHub Release
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes

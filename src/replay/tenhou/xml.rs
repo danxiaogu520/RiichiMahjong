@@ -1,0 +1,760 @@
+use quick_xml::events::{BytesStart, Event as XmlEvent};
+use quick_xml::Reader;
+
+use crate::core::{GameMode, SeatMap};
+use crate::engine::RiichiSticks;
+use crate::mjai::Event;
+use crate::rules::GameLength;
+
+use crate::replay::model::{
+    Replay, ReplayPlatform, ReplayPlayer, ReplayRound, ReplaySettlement, ReplayWinner, ReplayYaku,
+};
+use crate::replay::util::{
+    decode_utf8, maybe_decompress_gzip, parse_tenhou_xml_tile, percent_decode_utf8, seat_from_u8,
+    seat_map_from_vec, wind_from_index,
+};
+use crate::replay::ReplayError;
+
+/// Parses plain or `.gz`-compressed Tenhou `.mjlog` XML bytes (4-player or 3-player).
+pub fn parse_xml_bytes(bytes: &[u8]) -> Result<Replay, ReplayError> {
+    let raw = maybe_decompress_gzip(bytes)?;
+    let text = decode_utf8(&raw)?;
+    parse_xml(text)
+}
+
+/// Parses a Tenhou `.mjlog` XML string (4-player or 3-player).
+pub fn parse_xml(xml: &str) -> Result<Replay, ReplayError> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+
+    let mut mode = GameMode::FourPlayer;
+    let mut length: Option<GameLength> = None;
+    let mut red_fives = true;
+    let mut rule_label: Option<String> = None;
+    let mut game_id: Option<String> = None;
+    let mut wall_seed: Option<String> = None;
+    let mut raw_names = vec![String::new(); 4];
+    let mut raw_dans: Vec<String> = Vec::new();
+    let mut raw_rates: Vec<String> = Vec::new();
+    let mut final_owari: Option<Vec<(i32, String)>> = None;
+    let mut saw_un = false;
+    let mut started_taikyoku = false;
+
+    struct XmlDraw {
+        reason: Option<String>,
+        tenpai: Option<SeatMap<bool>>,
+        deltas: Vec<i32>,
+    }
+
+    struct ActiveRound {
+        round: ReplayRound,
+        last_draw: [Option<u8>; 4],
+        last_discard_actor: Option<u8>,
+        winners: Vec<ReplayWinner>,
+        total_deltas: Vec<i32>,
+        has_agari: bool,
+        draw: Option<XmlDraw>,
+    }
+
+    let mut rounds: Vec<ReplayRound> = Vec::new();
+    let mut active: Option<ActiveRound> = None;
+
+    let finalize_round = |state: ActiveRound, mode: GameMode| -> Result<ReplayRound, ReplayError> {
+        let mut round = state.round;
+        if !matches!(round.events.last(), Some(Event::EndKyoku)) {
+            round.events.push(Event::EndKyoku);
+        }
+        round.settlement = if state.has_agari {
+            ReplaySettlement::Agari {
+                winners: state.winners,
+                deltas: seat_map_from_vec(mode, state.total_deltas, "agari deltas")?,
+            }
+        } else if let Some(draw) = state.draw {
+            ReplaySettlement::Draw {
+                reason: draw.reason,
+                declarer: None,
+                tenpai: draw.tenpai,
+                deltas: seat_map_from_vec(mode, draw.deltas, "draw deltas")?,
+            }
+        } else {
+            ReplaySettlement::Incomplete
+        };
+        Ok(round)
+    };
+
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(XmlEvent::Start(e)) | Ok(XmlEvent::Empty(e)) => {
+                let tag_bytes = e.name().as_ref().to_vec();
+                let tag = std::str::from_utf8(&tag_bytes)
+                    .map_err(|err| ReplayError::Xml(err.to_string()))?;
+
+                match tag {
+                    "mjloggm" => {}
+                    "SHUFFLE" => {
+                        if let Some(seed) = attr_opt(&e, "seed")? {
+                            wall_seed = Some(seed);
+                        }
+                        if let Some(r) = attr_opt(&e, "ref")? {
+                            if !r.is_empty() {
+                                game_id = Some(r);
+                            }
+                        }
+                    }
+                    "GO" => {
+                        let go_type: u32 = attr_req(&e, "type")?
+                            .parse()
+                            .map_err(|_| ReplayError::Xml("invalid GO type".into()))?;
+                        red_fives = (go_type & 0x02) == 0;
+                        length = Some(if (go_type & 0x08) != 0 {
+                            GameLength::Hanchan
+                        } else {
+                            GameLength::Tonpuu
+                        });
+                        mode = if (go_type & 0x10) != 0 {
+                            GameMode::ThreePlayer
+                        } else {
+                            GameMode::FourPlayer
+                        };
+                        rule_label = Some(format_go_label(go_type));
+                    }
+                    "UN" => {
+                        // 开场前的 UN 包含四家名字、段位、R 值；局中 UN 仅为断线重连通知。
+                        if !started_taikyoku && !saw_un {
+                            saw_un = true;
+                            for (i, slot) in raw_names.iter_mut().enumerate().take(4) {
+                                let key = format!("n{i}");
+                                if let Some(val) = attr_opt(&e, &key)? {
+                                    *slot = percent_decode_utf8(&val);
+                                }
+                            }
+                            if let Some(dan) = attr_opt(&e, "dan")? {
+                                raw_dans = dan.split(',').map(str::to_string).collect();
+                            }
+                            if let Some(rate) = attr_opt(&e, "rate")? {
+                                raw_rates = rate.split(',').map(str::to_string).collect();
+                            }
+                        }
+                    }
+                    "TAIKYOKU" => {
+                        started_taikyoku = true;
+                    }
+                    "INIT" => {
+                        if let Some(prev) = active.take() {
+                            rounds.push(finalize_round(prev, mode)?);
+                        }
+                        let seed = parse_int_list::<i32>(&attr_req(&e, "seed")?, "INIT.seed")?;
+                        if seed.len() < 6 {
+                            return Err(ReplayError::Xml("INIT.seed requires 6 integers".into()));
+                        }
+                        let round_num = u8::try_from(seed[0])
+                            .map_err(|_| ReplayError::Xml("invalid round index".into()))?;
+                        let round_wind = wind_from_index(round_num / 4)?;
+                        let kyoku = round_num % 4 + 1;
+                        let honba = u16::try_from(seed[1])
+                            .map_err(|_| ReplayError::Xml("invalid honba".into()))?;
+                        let kyotaku = u16::try_from(seed[2])
+                            .map_err(|_| ReplayError::Xml("invalid riichi sticks".into()))?;
+                        let dora_id = u8::try_from(seed[5])
+                            .map_err(|_| ReplayError::Xml("invalid dora id".into()))?;
+                        let dora_marker = parse_tenhou_xml_tile(dora_id, red_fives)?;
+
+                        let oya: u8 = attr_req(&e, "oya")?
+                            .parse()
+                            .map_err(|_| ReplayError::Xml("invalid INIT.oya".into()))?;
+                        let dealer = seat_from_u8(oya, mode)?;
+
+                        let ten_raw = parse_int_list::<i32>(&attr_req(&e, "ten")?, "INIT.ten")?;
+                        if ten_raw.len() < mode.player_count() {
+                            return Err(ReplayError::Xml("INIT.ten too short".into()));
+                        }
+                        let scores_vec: Vec<i32> =
+                            ten_raw[..mode.player_count()].iter().map(|v| v * 100).collect();
+                        let scores = seat_map_from_vec(mode, scores_vec.clone(), "INIT.ten")?;
+
+                        let mut hands_vec = Vec::with_capacity(mode.player_count());
+                        for i in 0..mode.player_count() {
+                            let key = format!("hai{i}");
+                            let raw = attr_req(&e, &key)?;
+                            let ids = parse_int_list::<u8>(&raw, &key)?;
+                            let mut tiles = Vec::with_capacity(ids.len());
+                            for id in ids {
+                                tiles.push(parse_tenhou_xml_tile(id, red_fives)?);
+                            }
+                            hands_vec.push(tiles);
+                        }
+                        let initial_hands =
+                            seat_map_from_vec(mode, hands_vec.clone(), "INIT.hai")?;
+
+                        let start = Event::StartKyoku {
+                            bakaze: crate::mjai::tile_type_name(round_wind, false),
+                            dora_marker: dora_marker.clone(),
+                            kyoku,
+                            honba,
+                            kyotaku,
+                            oya,
+                            scores: scores_vec,
+                            tehais: hands_vec,
+                        };
+                        active = Some(ActiveRound {
+                            round: ReplayRound {
+                                round_wind,
+                                kyoku,
+                                honba,
+                                riichi_sticks: RiichiSticks::new(kyotaku),
+                                dealer,
+                                points: scores,
+                                initial_hands,
+                                dora_indicators: vec![dora_marker],
+                                ura_indicators: Vec::new(),
+                                wall_hint: wall_seed.clone(),
+                                events: vec![start],
+                                settlement: ReplaySettlement::Incomplete,
+                            },
+                            last_draw: [None; 4],
+                            last_discard_actor: None,
+                            winners: Vec::new(),
+                            total_deltas: vec![0; mode.player_count()],
+                            has_agari: false,
+                            draw: None,
+                        });
+                    }
+                    "DORA" => {
+                        let hai: u8 = attr_req(&e, "hai")?
+                            .parse()
+                            .map_err(|_| ReplayError::Xml("invalid DORA.hai".into()))?;
+                        let marker = parse_tenhou_xml_tile(hai, red_fives)?;
+                        if let Some(cur) = active.as_mut() {
+                            cur.round.dora_indicators.push(marker.clone());
+                            cur.round.events.push(Event::Dora { dora_marker: marker });
+                        }
+                    }
+                    "REACH" => {
+                        let who: u8 = attr_req(&e, "who")?
+                            .parse()
+                            .map_err(|_| ReplayError::Xml("invalid REACH.who".into()))?;
+                        let step: u8 = attr_req(&e, "step")?
+                            .parse()
+                            .map_err(|_| ReplayError::Xml("invalid REACH.step".into()))?;
+                        let _ = seat_from_u8(who, mode)?;
+                        if let Some(cur) = active.as_mut() {
+                            match step {
+                                1 => cur.round.events.push(Event::Reach { actor: who }),
+                                2 => cur.round.events.push(Event::ReachAccepted { actor: who }),
+                                other => {
+                                    return Err(ReplayError::Xml(format!(
+                                        "unexpected REACH.step {other}"
+                                    )));
+                                }
+                            }
+                        }
+                    }
+                    "N" => {
+                        let who: u8 = attr_req(&e, "who")?
+                            .parse()
+                            .map_err(|_| ReplayError::Xml("invalid N.who".into()))?;
+                        let m: u16 = attr_req(&e, "m")?
+                            .parse()
+                            .map_err(|_| ReplayError::Xml("invalid N.m".into()))?;
+                        let _ = seat_from_u8(who, mode)?;
+                        if let Some(cur) = active.as_mut() {
+                            cur.last_draw[usize::from(who)] = None;
+                            let ev = decode_naki(who, m, mode, red_fives, cur.last_discard_actor)?;
+                            cur.round.events.push(ev);
+                        }
+                    }
+                    "AGARI" => {
+                        let who: u8 = attr_req(&e, "who")?
+                            .parse()
+                            .map_err(|_| ReplayError::Xml("invalid AGARI.who".into()))?;
+                        let from_who: u8 = attr_req(&e, "fromWho")?
+                            .parse()
+                            .map_err(|_| ReplayError::Xml("invalid AGARI.fromWho".into()))?;
+                        let seat = seat_from_u8(who, mode)?;
+                        let from = seat_from_u8(from_who, mode)?;
+                        let winning_tile = match attr_opt(&e, "machi")? {
+                            Some(val) if !val.is_empty() => {
+                                let id: u8 = val
+                                    .parse()
+                                    .map_err(|_| ReplayError::Xml("invalid AGARI.machi".into()))?;
+                                Some(parse_tenhou_xml_tile(id, red_fives)?)
+                            }
+                            _ => None,
+                        };
+                        let ura_markers = match attr_opt(&e, "doraHaiUra")? {
+                            Some(val) if !val.is_empty() => {
+                                let ids = parse_int_list::<u8>(&val, "AGARI.doraHaiUra")?;
+                                let mut out = Vec::with_capacity(ids.len());
+                                for id in ids {
+                                    out.push(parse_tenhou_xml_tile(id, red_fives)?);
+                                }
+                                Some(out)
+                            }
+                            _ => None,
+                        };
+                        let deltas = parse_sc_deltas(attr_opt(&e, "sc")?.as_deref(), mode)?;
+                        let (fu, points) = match attr_opt(&e, "ten")? {
+                            Some(val) => {
+                                let nums = parse_int_list::<i32>(&val, "AGARI.ten")?;
+                                (
+                                    nums.first().and_then(|&v| u32::try_from(v).ok()),
+                                    nums.get(1).copied(),
+                                )
+                            }
+                            None => (None, None),
+                        };
+                        let mut yaku = Vec::new();
+                        let mut han_sum: u32 = 0;
+                        let mut yakuman = false;
+                        if let Some(val) = attr_opt(&e, "yaku")? {
+                            let nums = parse_int_list::<u32>(&val, "AGARI.yaku")?;
+                            for pair in nums.as_chunks::<2>().0 {
+                                if pair[1] > 0 {
+                                    yaku.push(ReplayYaku {
+                                        name: tenhou_yaku_name(pair[0]).into(),
+                                        han: Some(pair[1]),
+                                    });
+                                    han_sum += pair[1];
+                                }
+                            }
+                        }
+                        if let Some(val) = attr_opt(&e, "yakuman")? {
+                            let nums = parse_int_list::<u32>(&val, "AGARI.yakuman")?;
+                            if !nums.is_empty() {
+                                yakuman = true;
+                                for id in nums {
+                                    yaku.push(ReplayYaku {
+                                        name: tenhou_yaku_name(id).into(),
+                                        han: Some(13),
+                                    });
+                                }
+                            }
+                        }
+                        if let Some(owari) = attr_opt(&e, "owari")? {
+                            final_owari = Some(parse_owari(&owari, mode)?);
+                        }
+
+                        if let Some(cur) = active.as_mut() {
+                            if let Some(uras) = &ura_markers {
+                                if cur.round.ura_indicators.is_empty() {
+                                    cur.round.ura_indicators = uras.clone();
+                                }
+                            }
+                            let delta_map = if let Some(d) = &deltas {
+                                for (acc, &val) in cur.total_deltas.iter_mut().zip(d.iter()) {
+                                    *acc += val;
+                                }
+                                Some(seat_map_from_vec(mode, d.clone(), "AGARI.sc")?)
+                            } else {
+                                None
+                            };
+                            cur.round.events.push(Event::Hora {
+                                actor: who,
+                                target: from_who,
+                                pai: winning_tile.clone(),
+                                deltas,
+                                ura_markers,
+                            });
+                            cur.has_agari = true;
+                            cur.winners.push(ReplayWinner {
+                                seat,
+                                from,
+                                winning_tile,
+                                han: (!yakuman && han_sum > 0).then_some(han_sum),
+                                fu,
+                                points,
+                                yakuman,
+                                yaku,
+                                deltas: delta_map,
+                            });
+                        }
+                    }
+                    "RYUUKYOKU" => {
+                        let reason = attr_opt(&e, "type")?.map(|t| match t.as_str() {
+                            "nm" => "nagashi_mangan".to_string(),
+                            "yao9" => "kyuushu_kyuuhai".to_string(),
+                            "kaze4" => "four_wind_discards".to_string(),
+                            "reach4" => "four_riichi".to_string(),
+                            "ron3" => "triple_ron".to_string(),
+                            "kan4" => "four_kans".to_string(),
+                            other => other.to_string(),
+                        });
+                        let reported_deltas = parse_sc_deltas(attr_opt(&e, "sc")?.as_deref(), mode)?;
+                        let deltas = reported_deltas.clone().unwrap_or_else(|| vec![0; mode.player_count()]);
+                        let mut tenpai_flags = vec![false; mode.player_count()];
+                        let mut any_tenpai_attr = false;
+                        for (i, flag) in tenpai_flags.iter_mut().enumerate() {
+                            if attr_opt(&e, &format!("hai{i}"))?.is_some() {
+                                *flag = true;
+                                any_tenpai_attr = true;
+                            }
+                        }
+                        if let Some(owari) = attr_opt(&e, "owari")? {
+                            final_owari = Some(parse_owari(&owari, mode)?);
+                        }
+                        if let Some(cur) = active.as_mut() {
+                            let effective_reason =
+                                reason.or_else(|| Some("exhaustive_draw".into()));
+                            cur.round.events.push(Event::Ryukyoku {
+                                actor: None,
+                                reason: effective_reason.clone(),
+                                deltas: reported_deltas,
+                            });
+                            let tenpai = if any_tenpai_attr
+                                || effective_reason.as_deref() == Some("exhaustive_draw")
+                            {
+                                Some(seat_map_from_vec(mode, tenpai_flags, "RYUUKYOKU.tenpai")?)
+                            } else {
+                                None
+                            };
+                            cur.draw = Some(XmlDraw {
+                                reason: effective_reason,
+                                tenpai,
+                                deltas,
+                            });
+                        }
+                    }
+                    "BYE" => {}
+                    other => {
+                        if let Some((who, tile_id)) = parse_draw_tag(other) {
+                            let _ = seat_from_u8(who, mode)?;
+                            let pai = parse_tenhou_xml_tile(tile_id, red_fives)?;
+                            if let Some(cur) = active.as_mut() {
+                                cur.last_draw[usize::from(who)] = Some(tile_id);
+                                cur.round.events.push(Event::Tsumo { actor: who, pai });
+                            }
+                        } else if let Some((who, tile_id)) = parse_discard_tag(other) {
+                            let _ = seat_from_u8(who, mode)?;
+                            let pai = parse_tenhou_xml_tile(tile_id, red_fives)?;
+                            if let Some(cur) = active.as_mut() {
+                                let tsumogiri = cur.last_draw[usize::from(who)] == Some(tile_id);
+                                cur.last_draw[usize::from(who)] = None;
+                                cur.last_discard_actor = Some(who);
+                                cur.round.events.push(Event::Dahai {
+                                    actor: who,
+                                    pai,
+                                    tsumogiri: Some(tsumogiri),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(XmlEvent::Eof) => break,
+            Err(err) => return Err(ReplayError::Xml(err.to_string())),
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    if let Some(prev) = active.take() {
+        rounds.push(finalize_round(prev, mode)?);
+    }
+
+    if rounds.is_empty() {
+        return Err(ReplayError::Xml("mjlog XML contains no INIT rounds".into()));
+    }
+
+    let players = SeatMap::from_fn(mode, |seat| {
+        let i = seat.index();
+        let (final_points, final_score) = final_owari
+            .as_ref()
+            .and_then(|list| list.get(i))
+            .map(|(pts, score)| (Some(*pts), Some(score.clone())))
+            .unwrap_or((None, None));
+        ReplayPlayer {
+            seat,
+            name: raw_names.get(i).cloned().unwrap_or_default(),
+            account_id: None,
+            rank: raw_dans.get(i).filter(|s| !s.is_empty()).cloned(),
+            rating: raw_rates.get(i).filter(|s| !s.is_empty()).cloned(),
+            final_points,
+            final_score,
+        }
+    });
+
+    Ok(Replay {
+        platform: ReplayPlatform::TenhouXml,
+        mode,
+        length,
+        red_fives,
+        game_id,
+        rule_label,
+        players,
+        rounds,
+    })
+}
+
+fn parse_draw_tag(tag: &str) -> Option<(u8, u8)> {
+    let bytes = tag.as_bytes();
+    if bytes.len() < 2 {
+        return None;
+    }
+    let who = match bytes[0] {
+        b'T' => 0,
+        b'U' => 1,
+        b'V' => 2,
+        b'W' => 3,
+        _ => return None,
+    };
+    let tile_id: u8 = tag[1..].parse().ok()?;
+    (tile_id < 136).then_some((who, tile_id))
+}
+
+fn parse_discard_tag(tag: &str) -> Option<(u8, u8)> {
+    let bytes = tag.as_bytes();
+    if bytes.len() < 2 {
+        return None;
+    }
+    let who = match bytes[0] {
+        b'D' => 0,
+        b'E' => 1,
+        b'F' => 2,
+        b'G' => 3,
+        _ => return None,
+    };
+    let tile_id: u8 = tag[1..].parse().ok()?;
+    (tile_id < 136).then_some((who, tile_id))
+}
+
+fn decode_naki(
+    who: u8,
+    m: u16,
+    mode: GameMode,
+    red_fives: bool,
+    last_discard_actor: Option<u8>,
+) -> Result<Event, ReplayError> {
+    let from_rel = (m & 0x0003) as u8;
+    let resolve_target = |rel: u8| -> u8 {
+        match mode {
+            GameMode::FourPlayer => (who + rel) % 4,
+            GameMode::ThreePlayer => {
+                if let Some(last) = last_discard_actor {
+                    if last != who && usize::from(last) < 3 {
+                        return last;
+                    }
+                }
+                match rel {
+                    1 => (who + 1) % 3,
+                    _ => (who + 2) % 3,
+                }
+            }
+        }
+    };
+
+    if (m & 0x0004) != 0 {
+        // 顺子（吃）
+        let mut t = (m & 0xFC00) >> 10;
+        let called_idx = (t % 3) as usize;
+        t /= 3;
+        let suit = t / 7;
+        let start = t % 7;
+        let copies = [(m & 0x0018) >> 3, (m & 0x0060) >> 5, (m & 0x0180) >> 7];
+        let mut tiles = Vec::with_capacity(3);
+        for (i, copy) in copies.into_iter().enumerate() {
+            let id = ((suit * 9 + start + i as u16) * 4 + copy) as u8;
+            tiles.push(parse_tenhou_xml_tile(id, red_fives)?);
+        }
+        let pai = tiles.remove(called_idx);
+        let consumed: [String; 2] =
+            tiles.try_into().map_err(|_| ReplayError::Xml("invalid chi meld".into()))?;
+        return Ok(Event::Chi { actor: who, target: resolve_target(3), pai, consumed });
+    }
+
+    let koutsu_type = (m & 0x0018) >> 3;
+    if koutsu_type == 1 || koutsu_type == 2 {
+        // 碰（1）或加杠（2）
+        let unused_copy = ((m & 0x0060) >> 5) as u8;
+        let mut t = (m & 0xFE00) >> 9;
+        let called_idx = (t % 3) as usize;
+        t /= 3;
+        let kind = t as u8;
+        let mut pon_tiles = Vec::with_capacity(3);
+        for copy in 0u8..4 {
+            if copy != unused_copy {
+                pon_tiles.push(parse_tenhou_xml_tile(kind * 4 + copy, red_fives)?);
+            }
+        }
+        if koutsu_type == 1 {
+            let pai = pon_tiles.remove(called_idx);
+            let consumed: [String; 2] =
+                pon_tiles.try_into().map_err(|_| ReplayError::Xml("invalid pon meld".into()))?;
+            return Ok(Event::Pon { actor: who, target: resolve_target(from_rel), pai, consumed });
+        } else {
+            let added = parse_tenhou_xml_tile(kind * 4 + unused_copy, red_fives)?;
+            let consumed: [String; 3] =
+                pon_tiles.try_into().map_err(|_| ReplayError::Xml("invalid kakan meld".into()))?;
+            return Ok(Event::Kakan { actor: who, pai: added, consumed });
+        }
+    }
+
+    // 拔北（0x0020）、暗杠（from_rel == 0）或大明杠（from_rel != 0）
+    let tile_id = ((m & 0xFF00) >> 8) as u8;
+    if (m & 0x0020) != 0 {
+        let pai = parse_tenhou_xml_tile(tile_id, red_fives)?;
+        return Ok(Event::Kita { actor: who, pai });
+    }
+
+    let kind = tile_id / 4;
+    let called_copy = tile_id % 4;
+    if from_rel == 0 {
+        let mut consumed = Vec::with_capacity(4);
+        for copy in 0u8..4 {
+            consumed.push(parse_tenhou_xml_tile(kind * 4 + copy, red_fives)?);
+        }
+        let consumed: [String; 4] =
+            consumed.try_into().map_err(|_| ReplayError::Xml("invalid ankan meld".into()))?;
+        Ok(Event::Ankan { actor: who, consumed })
+    } else {
+        let pai = parse_tenhou_xml_tile(tile_id, red_fives)?;
+        let mut consumed = Vec::with_capacity(3);
+        for copy in 0u8..4 {
+            if copy != called_copy {
+                consumed.push(parse_tenhou_xml_tile(kind * 4 + copy, red_fives)?);
+            }
+        }
+        let consumed: [String; 3] =
+            consumed.try_into().map_err(|_| ReplayError::Xml("invalid minkan meld".into()))?;
+        Ok(Event::Daiminkan { actor: who, target: resolve_target(from_rel), pai, consumed })
+    }
+}
+
+fn attr_opt(e: &BytesStart<'_>, name: &str) -> Result<Option<String>, ReplayError> {
+    for attr in e.attributes() {
+        let attr = attr.map_err(|err| ReplayError::Xml(err.to_string()))?;
+        if attr.key.as_ref() == name.as_bytes() {
+            let val = attr.unescape_value().map_err(|err| ReplayError::Xml(err.to_string()))?;
+            return Ok(Some(val.into_owned()));
+        }
+    }
+    Ok(None)
+}
+
+fn attr_req(e: &BytesStart<'_>, name: &str) -> Result<String, ReplayError> {
+    attr_opt(e, name)?.ok_or_else(|| ReplayError::Xml(format!("missing XML attribute `{name}`")))
+}
+
+fn parse_int_list<T: std::str::FromStr>(raw: &str, field: &str) -> Result<Vec<T>, ReplayError> {
+    if raw.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    raw.split(',')
+        .map(|part| {
+            part.trim()
+                .parse::<T>()
+                .map_err(|_| ReplayError::Xml(format!("invalid integer in {field}: `{part}`")))
+        })
+        .collect()
+}
+
+fn parse_sc_deltas(sc: Option<&str>, mode: GameMode) -> Result<Option<Vec<i32>>, ReplayError> {
+    let Some(raw) = sc else { return Ok(None) };
+    let nums = parse_int_list::<i32>(raw, "sc")?;
+    let need = mode.player_count() * 2;
+    if nums.len() < need {
+        return Err(ReplayError::Xml(format!("sc has {} values, expected at least {need}", nums.len())));
+    }
+    let deltas = (0..mode.player_count()).map(|i| nums[i * 2 + 1] * 100).collect();
+    Ok(Some(deltas))
+}
+
+fn parse_owari(raw: &str, mode: GameMode) -> Result<Vec<(i32, String)>, ReplayError> {
+    let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+    let need = mode.player_count() * 2;
+    if parts.len() < need {
+        return Err(ReplayError::Xml("invalid owari attribute".into()));
+    }
+    let mut out = Vec::with_capacity(mode.player_count());
+    for i in 0..mode.player_count() {
+        let ten: i32 = parts[i * 2]
+            .parse()
+            .map_err(|_| ReplayError::Xml(format!("invalid owari ten `{}`", parts[i * 2])))?;
+        out.push((ten * 100, parts[i * 2 + 1].to_string()));
+    }
+    Ok(out)
+}
+
+fn format_go_label(go_type: u32) -> String {
+    let mut s = String::new();
+    s.push(if (go_type & 0x10) != 0 { '三' } else { '四' });
+    s.push(match go_type & 0xA0 {
+        0x00 => '般',
+        0x80 => '上',
+        0x20 => '特',
+        0xA0 => '鳳',
+        _ => '?',
+    });
+    s.push(if (go_type & 0x08) != 0 { '南' } else { '東' });
+    if (go_type & 0x04) == 0 {
+        s.push('喰');
+    }
+    if (go_type & 0x02) == 0 {
+        s.push('赤');
+    }
+    if (go_type & 0x40) != 0 {
+        s.push('速');
+    }
+    s
+}
+
+fn tenhou_yaku_name(id: u32) -> &'static str {
+    match id {
+        0 => "MenzenTsumo",
+        1 => "Riichi",
+        2 => "Ippatsu",
+        3 => "Chankan",
+        4 => "RinshanKaihou",
+        5 => "Haitei",
+        6 => "Houtei",
+        7 => "Pinfu",
+        8 => "Tanyao",
+        9 => "Iipeikou",
+        10 => "SeatWindEast",
+        11 => "SeatWindSouth",
+        12 => "SeatWindWest",
+        13 => "SeatWindNorth",
+        14 => "RoundWindEast",
+        15 => "RoundWindSouth",
+        16 => "RoundWindWest",
+        17 => "RoundWindNorth",
+        18 => "Haku",
+        19 => "Hatsu",
+        20 => "Chun",
+        21 => "DoubleRiichi",
+        22 => "Chiitoitsu",
+        23 => "Chanta",
+        24 => "Ittsu",
+        25 => "SanshokuDoujun",
+        26 => "SanshokuDoukou",
+        27 => "Sankantsu",
+        28 => "Toitoi",
+        29 => "Sanankou",
+        30 => "Shousangen",
+        31 => "Honroutou",
+        32 => "Ryanpeikou",
+        33 => "Junchan",
+        34 => "Honitsu",
+        35 => "Chinitsu",
+        36 => "Renhou",
+        37 => "Tenhou",
+        38 => "Chiihou",
+        39 => "Daisangen",
+        40 => "Suuankou",
+        41 => "SuuankouTanki",
+        42 => "Tsuuiisou",
+        43 => "Ryuuiisou",
+        44 => "Chinroutou",
+        45 => "ChuurenPoutou",
+        46 => "PureChuurenPoutou",
+        47 => "KokushiMusou",
+        48 => "KokushiThirteenWait",
+        49 => "Daisuushii",
+        50 => "Shousuushii",
+        51 => "Suukantsu",
+        52 => "Dora",
+        53 => "UraDora",
+        54 => "AkaDora",
+        _ => "Unknown",
+    }
+}
