@@ -46,7 +46,7 @@ impl Engine {
     }
 
     pub fn next(&self) -> NextStep {
-        next_step(&self.state)
+        next_step(&self.state).expect("engine stops at external decisions")
     }
 
     pub fn options(&self, window_id: WindowId, seat: Seat) -> Option<ChoiceOptions<'_>> {
@@ -87,7 +87,7 @@ impl Engine {
 
     fn ask_action(&mut self, seat: Seat, turn: ActionTurn) {
         let id = self.state.allocate_window_id();
-        let window = action_window(&self.table(), id, seat, &turn);
+        let window = action_window(&self.table(), id, seat, &turn).expect("active actor");
         self.set_phase(Phase::Action(ActionPhase { turn, window }));
     }
 
@@ -151,7 +151,7 @@ impl Engine {
                         let turn = phase.turn.clone();
                         let missed_tsumo = action != Action::Tsumo
                             && phase.window.options.contains(&Action::Tsumo)
-                            && self.table().player(seat).riichi.is_active();
+                            && self.table().players[seat].riichi.is_active();
                         self.act(seat, turn, action, missed_tsumo, changes);
                         Ok(SubmitStatus::Accepted)
                     }
@@ -184,13 +184,15 @@ impl Engine {
             Phase::Draw { seat, rinshan, rinshan_pao } => {
                 self.draw(*seat, *rinshan, *rinshan_pao, changes);
             }
-            Phase::Response(p) if can_close_early(&p.window, p.source.seat(), view.config) => {
-                let resolution = resolve_window(&p.window, p.source.seat(), view.config);
+            Phase::Response(p) => {
+                let Some(resolution) = resolve_window(&p.window, p.source.seat(), view.config) else {
+                    return false;
+                };
                 let phase = p.clone();
                 self.resolve(phase, resolution, changes);
             }
             Phase::End { .. } => self.apply_end(changes),
-            Phase::Response(_) | Phase::Action(_) => return false,
+            Phase::Action(_) => return false,
         }
         true
     }
@@ -309,7 +311,7 @@ impl Engine {
             Action::Discard(tile) | Action::Riichi(tile) => {
                 let pending_riichi = matches!(action, Action::Riichi(_)).then(|| {
                     let view = self.table();
-                    if view.opening_uninterrupted() && view.player(seat).discards.as_slice().is_empty() {
+                    if view.opening_uninterrupted() && view.players[seat].discards.as_slice().is_empty() {
                         RiichiKind::Double
                     } else {
                         RiichiKind::Normal
@@ -326,7 +328,7 @@ impl Engine {
                 let proposal = match action {
                     Action::Ankan(kind) => {
                         let view = self.table();
-                        let mut group: Vec<_> = view.player(seat).hand.tiles().iter().copied()
+                        let mut group: Vec<_> = view.players[seat].hand.tiles().iter().copied()
                             .chain(std::iter::once(drawn_tile))
                             .filter(|t| t.tile_type() == kind)
                             .collect();
@@ -337,7 +339,7 @@ impl Engine {
                     }
                     Action::Kakan { tile, meld_index } => {
                         let Meld::Pon { tiles: pon_tiles, called: pon_called, .. } =
-                            self.table().player(seat).melds.as_slice()[meld_index]
+                            self.table().players[seat].melds.as_slice()[meld_index]
                         else {
                             unreachable!("legal kakan upgrades an existing pon");
                         };
@@ -480,7 +482,7 @@ impl Engine {
             WindowResolution::Ron { winners } => {
                 let view = self.table();
                 let tile = source.offered_tile(&view).expect("offered tile");
-                let methods: Vec<_> = winners.iter().map(|&s| (s, source.agari_method(&view, s))).collect();
+                let methods: Vec<_> = winners.iter().map(|&s| (s, source.agari_method(&view, s).expect("active winner"))).collect();
                 let origin = match source {
                     ResponseSource::Discard { seat, discard_index, .. } => {
                         AgariSource::Discard(DiscardRef { seat, discard_index })
@@ -554,7 +556,7 @@ impl Engine {
         &mut self, seat: Seat, reference: DiscardRef, response: Response, changes: &mut Vec<GameChange>,
     ) {
         let from = reference.seat;
-        let called = self.table().player(from).discards.as_slice()[reference.discard_index].tile;
+        let called = self.table().players[from].discards.as_slice()[reference.discard_index].tile;
         let forbidden = forbidden_after_call(self.state.config.play.kuikae, called, &response);
         let (meld, spent): (Meld, &[Tile]) = match &response {
             Response::Chi { tiles } => (Meld::Chi { tiles: *tiles, called, from }, tiles),
@@ -710,7 +712,7 @@ mod tests {
 
     fn restored(mut state: GameState, seat: Seat, turn: ActionTurn) -> Engine {
         let wid = state.allocate_window_id();
-        let window = action_window(&state.round_view().unwrap(), wid, seat, &turn);
+        let window = action_window(&state.round_view().unwrap(), wid, seat, &turn).expect("active actor");
         set_phase(&mut state, Phase::Action(ActionPhase { turn, window }));
         Engine::from_state(state).unwrap()
     }
@@ -811,7 +813,7 @@ mod tests {
                 let mut engine = Engine::new(config).unwrap();
                 let start = engine.submit(GameMessage::Wall { window_id: id(&engine), wall: fresh_wall.clone() });
                 let Some(GameChange::TileDrawn { tile, .. }) = start.changes.last() else { panic!("opening tile") };
-                let SeatStage::Playing(view) = project_state(engine.state(), Seat::EAST).stage else {
+                let SeatStage::Playing(view) = project_state(engine.state(), Seat::EAST).unwrap().stage else {
                     panic!("dealer opening observation")
                 };
                 assert_eq!(view.hand.len(), hand_size);
@@ -889,9 +891,9 @@ mod tests {
         assert!(step.changes.iter().any(|c| matches!(c, GameChange::IppatsuEnded { seat: Seat::SOUTH })));
         assert!(!step.changes.iter().any(|c| matches!(c, GameChange::DoraIndicatorRevealed { .. })));
         assert!(step.changes.iter().any(|c| matches!(c, GameChange::TileDrawn { seat: Seat::EAST, rinshan: true, .. })));
-        assert_eq!(e.table().player(Seat::EAST).kita.as_slice(), &[north0]);
-        assert!(e.table().player(Seat::EAST).discards.as_slice().is_empty());
-        assert!(!e.table().player(Seat::EAST).furiten.discard);
+        assert_eq!(e.table().players[Seat::EAST].kita.as_slice(), &[north0]);
+        assert!(e.table().players[Seat::EAST].discards.as_slice().is_empty());
+        assert!(!e.table().players[Seat::EAST].furiten.discard);
         assert!(!e.table().opening_uninterrupted());
 
         // 2) 抢拔北：允许双响、保留抢和者一发、不计抢杠；见逃无役拔北同样进入同巡振听。
@@ -922,10 +924,10 @@ mod tests {
         act(&mut e, Seat::EAST, Action::Kita(tile(TileType::NORTH, 3)));
         let step = choose(&mut e, Seat::SOUTH, Choice::Response(Response::Pass));
         assert_eq!(step.status, SubmitStatus::Accepted);
-        assert!(e.table().player(Seat::SOUTH).furiten.riichi);
-        assert!(e.table().player(Seat::SOUTH).furiten.temporary);
-        assert!(e.table().player(Seat::WEST).furiten.temporary);
-        assert!(!e.table().player(Seat::WEST).furiten.riichi);
+        assert!(e.table().players[Seat::SOUTH].furiten.riichi);
+        assert!(e.table().players[Seat::SOUTH].furiten.temporary);
+        assert!(e.table().players[Seat::WEST].furiten.temporary);
+        assert!(!e.table().players[Seat::WEST].furiten.riichi);
     }
 
     #[test]
@@ -945,7 +947,7 @@ mod tests {
         assert!(opts.contains(&Action::Kita(drawn_north)));
         let step = act(&mut e, Seat::EAST, Action::Kita(drawn_north));
         assert_eq!(step.status, SubmitStatus::Accepted);
-        assert!(e.table().player(Seat::EAST).furiten.riichi);
+        assert!(e.table().players[Seat::EAST].furiten.riichi);
 
         // 先大明杠/加杠后延迟未翻杠宝牌，岭上摸北再拔北：雀魂在拔北宣告前翻，天凤在拔北岭上摸牌前翻。
         for when in [KanRevealPoint::BeforeNextDeclaration, KanRevealPoint::BeforeNextRinshan] {
@@ -1193,7 +1195,7 @@ mod tests {
                     turn: ActionTurn::AfterDraw { rinshan_pao: None, .. }, ..
                 })));
             }
-            assert_eq!(e.table().player(Seat::SOUTH).suukantsu_pao, fourth_minkan.then_some(Seat::EAST));
+            assert_eq!(e.table().players[Seat::SOUTH].suukantsu_pao, fourth_minkan.then_some(Seat::EAST));
             let step = act(&mut e, Seat::SOUTH, Action::Tsumo);
             let pao = &round_end(&step).1.agari.as_ref().unwrap().winners[0].pao;
             assert_eq!(pao.iter().any(|p| p.reason == PaoReason::Suukantsu), fourth_minkan);
@@ -1305,7 +1307,7 @@ mod tests {
         let drawn = tile(TileType::NORTH, 1);
         let mut e = restored(state, Seat::EAST, draw_turn(drawn));
         let step = act(&mut e, Seat::EAST, Action::Riichi(drawn));
-        assert!(matches!(e.table().player(Seat::EAST).riichi, RiichiState::Active { ippatsu: false, .. }));
+        assert!(matches!(e.table().players[Seat::EAST].riichi, RiichiState::Active { ippatsu: false, .. }));
         assert!(!step.changes.iter().any(|c| matches!(c, GameChange::IppatsuEnded { .. })));
 
         let mut state = e.state().clone();
@@ -1350,15 +1352,15 @@ mod tests {
                 assert!(matches!(e.next(), NextStep::Choose { pending, .. } if pending[Seat::WEST] && !pending[Seat::SOUTH]));
                 let step = choose(&mut e, Seat::WEST, Choice::Response(Response::Pass));
                 assert_eq!(step.status, SubmitStatus::Accepted);
-                assert!(e.table().player(Seat::WEST).furiten.temporary);
-                assert!(e.table().player(Seat::WEST).furiten.riichi);
-                assert!(!e.table().player(Seat::SOUTH).furiten.temporary);
+                assert!(e.table().players[Seat::WEST].furiten.temporary);
+                assert!(e.table().players[Seat::WEST].furiten.riichi);
+                assert!(!e.table().players[Seat::SOUTH].furiten.temporary);
             } else {
                 // 关闭国士抢暗杠：无人进入响应窗，直接暗杠成立，南家与西家均不进入振听。
                 assert!(step.changes.iter().any(|c| matches!(c, GameChange::KanEstablished { .. })));
-                assert!(!e.table().player(Seat::WEST).furiten.temporary);
-                assert!(!e.table().player(Seat::WEST).furiten.riichi);
-                assert!(!e.table().player(Seat::SOUTH).furiten.temporary);
+                assert!(!e.table().players[Seat::WEST].furiten.temporary);
+                assert!(!e.table().players[Seat::WEST].furiten.riichi);
+                assert!(!e.table().players[Seat::SOUTH].furiten.temporary);
             }
         }
     }
@@ -1405,7 +1407,7 @@ mod tests {
             assert!(step.changes.iter().any(|c| matches!(c, GameChange::KitaEstablished { seat: Seat::EAST, tile } if *tile == n)));
             assert!(step.changes.iter().any(|c| matches!(c, GameChange::TileDrawn { seat: Seat::EAST, rinshan: true, .. })));
         }
-        assert_eq!(e.table().player(Seat::EAST).kita.len(), 4);
+        assert_eq!(e.table().players[Seat::EAST].kita.len(), 4);
         assert_eq!(e.table().kan_count(), 4);
         assert_eq!(e.table().wall.rinshan_remaining(), 0);
     }

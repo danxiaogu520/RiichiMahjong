@@ -93,7 +93,7 @@ pub fn is_tenpai(
 }
 
 fn first_turn(round: &RoundView<'_>, seat: Seat) -> bool {
-    round.opening_uninterrupted() && round.player(seat).discards.as_slice().is_empty()
+    round.opening_uninterrupted() && round.player(seat).is_some_and(|p| p.discards.as_slice().is_empty())
 }
 
 fn tsumo_method(round: &RoundView<'_>, seat: Seat, rinshan: bool) -> AgariMethod {
@@ -190,14 +190,17 @@ impl ResponseSource {
         Some(Offer { seat: self.seat(), tile: self.offered_tile(round)?, kind: self.offer_kind(round) })
     }
 
-    pub fn agari_method(&self, round: &RoundView<'_>, winner: Seat) -> AgariMethod {
-        self.offer_kind(round).method(round.wall.live_remaining() == 0,
-            winner != round.dealer && first_turn(round, winner))
+    pub fn agari_method(&self, round: &RoundView<'_>, winner: Seat) -> Option<AgariMethod> {
+        round.player(self.seat())?;
+        round.player(winner)?;
+        Some(self.offer_kind(round).method(round.wall.live_remaining() == 0,
+            winner != round.dealer && first_turn(round, winner)))
     }
 }
 
 impl ActionTurn {
     pub fn agari_method(&self, round: &RoundView<'_>, seat: Seat) -> Option<AgariMethod> {
+        round.player(seat)?;
         match *self {
             Self::AfterDraw { rinshan, .. } => Some(tsumo_method(round, seat, rinshan)),
             Self::AfterCall { .. } => None,
@@ -208,8 +211,9 @@ impl ActionTurn {
 /// Builds an [`AgariContext`] shared by option generation and final settlement.
 /// For delayed kan-dora rules, direct rinshan tsumo evaluates with the pending reveal count.
 /// Reads the wall without mutating it; actual reveals and [`super::GameChange`] events are emitted by `flow`.
-pub fn agari_context(round: &RoundView<'_>, seat: Seat, method: AgariMethod) -> AgariContext {
-    round.legality_table().with_context(seat, &round.player(seat).into(), method, |ctx| AgariContext {
+pub fn agari_context(round: &RoundView<'_>, seat: Seat, method: AgariMethod) -> Option<AgariContext> {
+    if !round.mode().contains_seat(round.dealer) { return None; }
+    Some(round.legality_table().with_context(seat, &round.player(seat)?.into(), method, |ctx| AgariContext {
         mode: ctx.mode,
         round_wind: ctx.round_wind,
         seat_wind: ctx.seat_wind,
@@ -218,7 +222,7 @@ pub fn agari_context(round: &RoundView<'_>, seat: Seat, method: AgariMethod) -> 
         kita: ctx.kita.to_vec(),
         dora_indicators: ctx.dora_indicators.to_vec(),
         ura_indicators: ctx.ura_indicators.to_vec(),
-    })
+    }))
 }
 
 fn indicator_prefix(
@@ -269,7 +273,7 @@ fn same_shapes(
 
 #[cfg(test)]
 fn riichi_ankan_allowed(round: &RoundView<'_>, seat: Seat, drawn: Tile, kind: TileType) -> bool {
-    riichi_ankan_allowed_view(&round.legality_table(), seat, &round.player(seat).into(), drawn, kind)
+    riichi_ankan_allowed_view(&round.legality_table(), seat, &round.player(seat).unwrap().into(), drawn, kind)
 }
 
 /// Computes kuikae-forbidden tile types shared by call generation and `AfterCall` phases,
@@ -303,13 +307,17 @@ fn forbidden_mask(policy: KuikaeBan, called: Tile, response: &Response) -> TileM
 
 pub fn action_window(
     round: &RoundView<'_>, window_id: WindowId, seat: Seat, turn: &ActionTurn,
-) -> ActionWindow {
+) -> Option<ActionWindow> {
+    let player = round.player(seat)?;
+    if !round.mode().contains_seat(round.dealer) || round.points.mode() != round.mode() {
+        return None;
+    }
     let options = match turn {
         ActionTurn::AfterDraw { drawn_tile, rinshan, .. } =>
-            legal_draw_actions(&round.legality_table(), seat, &round.player(seat).into(), *drawn_tile, *rinshan),
-        ActionTurn::AfterCall { forbidden } => legal_call_actions(&round.player(seat).hand, forbidden),
+            legal_draw_actions(&round.legality_table(), seat, &player.into(), *drawn_tile, *rinshan),
+        ActionTurn::AfterCall { forbidden } => legal_call_actions(&player.hand, forbidden),
     };
-    ActionWindow { window_id, seat, options }
+    Some(ActionWindow { window_id, seat, options })
 }
 
 fn can_discard_after_call(
@@ -328,6 +336,9 @@ fn can_discard_after_call(
 pub fn response_window(
     round: &RoundView<'_>, window_id: WindowId, source: &ResponseSource,
 ) -> Option<ResponseWindow> {
+    if !round.mode().contains_seat(round.dealer) || round.points.mode() != round.mode() {
+        return None;
+    }
     let offer = source.offer(round)?;
     let table = round.legality_table();
     let mode = round.mode();
@@ -335,7 +346,7 @@ pub fn response_window(
     let mut slots = SeatMap::from_fn(mode, |_| ResponseSlot::Ineligible);
     for &seat in mode.seats() {
         if seat == offer.seat { continue; }
-        let evaluation = legal_seat_responses(&table, seat, &round.player(seat).into(), offer);
+        let evaluation = legal_seat_responses(&table, seat, &round.player(seat)?.into(), offer);
         facts[seat] = evaluation.facts;
         if !evaluation.options.is_empty() {
             slots[seat] = ResponseSlot::Pending { options: evaluation.options };
@@ -942,7 +953,7 @@ mod tests {
                 (RiichiAnkan::KeepYaku, false),
             ] {
                 game.config.play.riichi.ankan = policy;
-                let window = action_window(&game.round_view().unwrap(), ID, seat, &turn(drawn));
+                let window = action_window(&game.round_view().unwrap(), ID, seat, &turn(drawn)).unwrap();
                 assert_eq!(window.options.contains(&Action::Ankan(TileType::MAN_9)), allowed);
             }
         }
@@ -969,7 +980,7 @@ mod tests {
         ] {
             game.points[seat] = points;
             game.riichi_sticks = pot;
-            let w = action_window(&game.round_view().unwrap(), ID, seat, &turn(drawn));
+            let w = action_window(&game.round_view().unwrap(), ID, seat, &turn(drawn)).unwrap();
             assert_eq!(w.options.contains(&Action::Riichi(drawn)), allowed);
             assert!(w.options.contains(&Action::Discard(drawn)));
         }
@@ -981,7 +992,7 @@ mod tests {
         let seat = Seat::SOUTH;
         set_player(&mut game, seat, player("123m456m789p123s7z", vec![], vec![]));
         let drawn = tile(TileType::NORTH, 0);
-        let has_riichi = |g: &GameState| action_window(&g.round_view().unwrap(), ID, seat, &turn(drawn))
+        let has_riichi = |g: &GameState| action_window(&g.round_view().unwrap(), ID, seat, &turn(drawn)).unwrap()
             .options.contains(&Action::Riichi(drawn));
         game.config.play.riichi.min_points = Some(1000);
         game.points[seat] = 999;
@@ -1001,7 +1012,7 @@ mod tests {
         let mut active = player("123m456m789p123s7z", vec![], vec![]);
         active.riichi = RiichiState::Active { kind: RiichiKind::Normal, ippatsu: false, declaration: 0 };
         set_player(&mut game, seat, active);
-        let opts = action_window(&game.round_view().unwrap(), ID, seat, &turn(drawn)).options;
+        let opts = action_window(&game.round_view().unwrap(), ID, seat, &turn(drawn)).unwrap().options;
         assert_eq!(opts.iter().filter(|a| matches!(a, Action::Discard(_))).count(), 1);
         assert!(opts.contains(&Action::Discard(drawn)));
         assert!(!has_riichi(&game));
@@ -1026,19 +1037,19 @@ mod tests {
         game.config.play.riichi.wall = RiichiWall::OwnDrawRemaining;
         set_wall(&mut game, 94 - 2, 107);
         assert!(
-            !action_window(&game.round_view().unwrap(), ID, seat, &turn(pin_drawn))
+            !action_window(&game.round_view().unwrap(), ID, seat, &turn(pin_drawn)).unwrap()
                 .options
                 .contains(&Action::Riichi(pin_drawn))
         );
         set_wall(&mut game, 94 - 3, 107);
         assert!(
-            action_window(&game.round_view().unwrap(), ID, seat, &turn(pin_drawn))
+            action_window(&game.round_view().unwrap(), ID, seat, &turn(pin_drawn)).unwrap()
                 .options
                 .contains(&Action::Riichi(pin_drawn))
         );
 
         // 非立直：手牌里的北与摸入北均可拔北。
-        let opts = action_window(&game.round_view().unwrap(), ID, seat, &turn(north_drawn)).options;
+        let opts = action_window(&game.round_view().unwrap(), ID, seat, &turn(north_drawn)).unwrap().options;
         assert!(opts.contains(&Action::Kita(tile(TileType::NORTH, 0))));
         assert!(opts.contains(&Action::Kita(north_drawn)));
 
@@ -1046,17 +1057,17 @@ mod tests {
         let mut riichi_p = player("111m999m123p456s4z", vec![], vec![]);
         riichi_p.riichi = RiichiState::Active { kind: RiichiKind::Normal, ippatsu: false, declaration: 0 };
         set_player(&mut game, seat, riichi_p);
-        let opts = action_window(&game.round_view().unwrap(), ID, seat, &turn(north_drawn)).options;
+        let opts = action_window(&game.round_view().unwrap(), ID, seat, &turn(north_drawn)).unwrap().options;
         assert!(!opts.contains(&Action::Kita(tile(TileType::NORTH, 0))));
         assert!(opts.contains(&Action::Kita(north_drawn)));
-        let opts_pin = action_window(&game.round_view().unwrap(), ID, seat, &turn(pin_drawn)).options;
+        let opts_pin = action_window(&game.round_view().unwrap(), ID, seat, &turn(pin_drawn)).unwrap().options;
         assert!(!opts_pin.iter().any(|a| matches!(a, Action::Kita(_))));
 
         // 海底（剩余 0 张活牌）不可拔北；但已开 4 杠后仍有 4 张岭上牌时仍可拔北。
         set_player(&mut game, seat, player("111m999m123p456s4z", vec![], vec![]));
         set_wall(&mut game, 94, 107);
         assert!(
-            !action_window(&game.round_view().unwrap(), ID, seat, &turn(north_drawn))
+            !action_window(&game.round_view().unwrap(), ID, seat, &turn(north_drawn)).unwrap()
                 .options
                 .iter()
                 .any(|a| matches!(a, Action::Kita(_)))
@@ -1077,7 +1088,7 @@ mod tests {
         );
         set_wall(&mut game, 50, 103); // 4 杠用掉 4 张岭上，仍余 4 张岭上
         let opts_after_4_kans =
-            action_window(&game.round_view().unwrap(), ID, seat, &turn(north_drawn)).options;
+            action_window(&game.round_view().unwrap(), ID, seat, &turn(north_drawn)).unwrap().options;
         assert!(opts_after_4_kans.contains(&Action::Kita(north_drawn)));
 
         // 三麻禁吃、可碰。
@@ -1097,7 +1108,7 @@ mod tests {
         let seat = Seat::SOUTH;
         set_player(&mut game, seat, player("19m19p19s1234567z", vec![], vec![]));
         let drawn = tile(TileType::EAST, 3);
-        let options = |g: &GameState| action_window(&g.round_view().unwrap(), ID, seat, &turn(drawn)).options;
+        let options = |g: &GameState| action_window(&g.round_view().unwrap(), ID, seat, &turn(drawn)).unwrap().options;
         let first = options(&game);
         assert!(first.contains(&Action::KyuushuKyuuhai));
         assert!(first.contains(&Action::Tsumo));
@@ -1178,7 +1189,7 @@ mod tests {
 
         let forbidden = vec![TileType::MAN_1, TileType::MAN_4];
         let opts = action_window(&game.round_view().unwrap(), ID, Seat::SOUTH,
-            &ActionTurn::AfterCall { forbidden }).options;
+            &ActionTurn::AfterCall { forbidden }).unwrap().options;
         assert_eq!(opts, vec![Action::Discard(tile(TileType::MAN_2, 0)), Action::Discard(tile(TileType::MAN_3, 0))]);
     }
 
@@ -1253,7 +1264,7 @@ mod tests {
         set_player(&mut game, Seat::SOUTH, p);
         let drawn = tile(TileType::MAN_5, 3);
         let kakan = Action::Kakan { tile: drawn, meld_index: 1 };
-        let has = |g: &GameState| action_window(&g.round_view().unwrap(), ID, Seat::SOUTH, &turn(drawn)).options.contains(&kakan);
+        let has = |g: &GameState| action_window(&g.round_view().unwrap(), ID, Seat::SOUTH, &turn(drawn)).unwrap().options.contains(&kakan);
         assert!(has(&game));
         set_wall(&mut game, 121, 134);
         assert!(!has(&game));
@@ -1275,10 +1286,10 @@ mod tests {
                 reveal_on_tsumo: reveal, reveal_previous: KanRevealPoint::BeforeNextRinshan,
             };
             let view = game.round_view().unwrap();
-            let ctx = agari_context(&view, Seat::SOUTH, AgariMethod::Rinshan);
+            let ctx = agari_context(&view, Seat::SOUTH, AgariMethod::Rinshan).unwrap();
             assert_eq!(ctx.dora_indicators.len(), if reveal { 2 } else { 1 });
             assert_eq!(view.revealed_indicator_count, 1);
-            assert_eq!(agari_context(&view, Seat::SOUTH, AgariMethod::Ron).dora_indicators.len(), 1);
+            assert_eq!(agari_context(&view, Seat::SOUTH, AgariMethod::Ron).unwrap().dora_indicators.len(), 1);
         }
     }
 

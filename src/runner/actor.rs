@@ -241,7 +241,7 @@ impl<W: RecordWriter> Actor<W> {
         if !engine.state().config.mode.contains_seat(seat) {
             return Err(RunnerError::InvalidSeat(seat));
         }
-        let mut observation = project_state(engine.state(), seat);
+        let mut observation = project_state(engine.state(), seat)?;
         observation.last_settlement.clone_from(&self.published.last_settlement);
         let prompt = SeatPrompt::current(engine, seat);
         let cursor = self.published.cursors[seat];
