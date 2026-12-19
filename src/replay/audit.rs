@@ -129,7 +129,7 @@ impl Replay {
                     }
                     Event::Chi { actor, consumed, .. } => {
                         if let Some(seat) = Seat::from_index_in(usize::from(*actor), mode) {
-                            if let Some(options) = tracker.legal_responses(seat) {
+                            if let Some(options) = tracker.response_options(seat) {
                                 calls_checked += 1;
                                 if let (Some((a, _)), Some((b, _))) =
                                     (mjai::parse_tile(&consumed[0]), mjai::parse_tile(&consumed[1]))
@@ -159,7 +159,7 @@ impl Replay {
                     }
                     Event::Pon { actor, consumed, .. } => {
                         if let Some(seat) = Seat::from_index_in(usize::from(*actor), mode) {
-                            if let Some(options) = tracker.legal_responses(seat) {
+                            if let Some(options) = tracker.response_options(seat) {
                                 calls_checked += 1;
                                 if let Some((kind, _)) = mjai::parse_tile(&consumed[0]) {
                                     let legal = options.iter().any(|r| {
@@ -180,7 +180,7 @@ impl Replay {
                     }
                     Event::Daiminkan { actor, consumed, .. } => {
                         if let Some(seat) = Seat::from_index_in(usize::from(*actor), mode) {
-                            if let Some(options) = tracker.legal_responses(seat) {
+                            if let Some(options) = tracker.response_options(seat) {
                                 calls_checked += 1;
                                 if let Some((kind, _)) = mjai::parse_tile(&consumed[0]) {
                                     let legal = options.iter().any(|r| {
@@ -269,7 +269,7 @@ impl Replay {
                                         });
                                     }
                                 }
-                            } else if let Some(options) = tracker.legal_responses(seat) {
+                            } else if let Some(options) = tracker.response_options(seat) {
                                 if !options.contains(&Response::Ron) {
                                     warnings.push(LegalityWarning {
                                         round_index,

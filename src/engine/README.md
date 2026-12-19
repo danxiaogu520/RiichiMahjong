@@ -308,10 +308,30 @@ Before leaving `Action` or `Response`, the engine computes `reason + result` whi
 | `state` | Match, round, player, and phase state types (`GameState`, `RiichiSticks`, etc.) plus derived accessors such as `dealer()`. |
 | `flow` | `submit`, `advance_one`, phase transitions, dora-reveal timing, and furiten/ippatsu updates. |
 | `window` | Window ID allocation (`pub(crate) GameState::allocate_window_id`), window construction, response locking, early-close checks, and adjudication. |
-| `legality` | Combines the wall-less `LegalityTable`, rules, and theoretical hand analysis to generate legal choices, handling furiten, kuikae, riichi, mode-aware `TileSet` tenpai checks, kan/kita legality, and semantic deduplication (`deduplicate_actions` / `deduplicate_responses`). |
+| `legality` | Combines the shared `LegalityTable`, rules, and theoretical hand analysis to generate legal choices, handling furiten, kuikae, riichi, mode-aware `TileSet` tenpai checks, kan/kita legality, and semantic deduplication (`deduplicate_actions` / `deduplicate_responses`). |
 | `settlement` | Builds `EndReason` and `EndResult` (including `revealed_hands`), computes payments and riichi-stick payouts, and determines round continuation or match end. |
 | `query` | Waiting and option views (`next_step`, `try_next_step`, `options`), plus observer-scoped `visible_tiles` and `remaining_invisible`. |
 | `tracker` | Wall-less event-driven `EventTracker`, consuming `GameChange`, `SeatVisibleChange` (with the `record` feature), and `mjai::Event` (with the `mjai` feature), providing client/AI state tracking (`riichi_sticks()`, `points()`, etc.), tile-count conservation validation (`<= 4` copies per type), shanten/wait queries, `remaining_invisible`, and legal-action queries. |
 | `change` | Ordered `GameChange` diffs emitted per submission; see [record/README.md](../record/README.md) Section 3 for the full definition. |
 
 `query` deduplicates physical `Tile`s visible to the observing seat before aggregating counts by `TileType` (for `remaining_invisible`). A called discard appears in both the discard river and the caller's melds, yet is deducted only once. Opponents' concealed hands and unrevealed indicators are excluded from an observer's visible tile counts.
+
+## 8. Tracking observed games
+
+Use `EventTracker::new(config)` for a full replay or `EventTracker::for_seat(config, seat)` for one observer. Apply the changes in order and query after each batch. Native changes, single-seat projections and MJAI events share the transitions in [tracker/apply.rs](tracker/apply.rs). The [MJAI adapter](tracker/mjai_adapter.rs) resolves physical copies, handles a dealer starting with fourteen tiles, and infers missed wins from subsequent draws or calls. Native and projected feeds carry explicit furiten changes.
+
+Both drivers use `LegalityTable`, `SeatHandView` and `Offer` for action and response generation. The engine can preview indicators from the wall. The tracker can use only revealed indicators. Pending kan and kita declarations count as visible during the robbing window.
+
+The tracker keeps a four-bit mask for each tile type in its physical tile pool. Each bit corresponds to one observed copy. A copy remains known when it moves from a hand to the river or a meld. Hidden draws never enter the pool. A new round resets the masks, and a rejected event restores the previous masks. `visible_counts()` reads the 34 masks directly, while `remaining_invisible(kind)` reads only the requested mask.
+
+`legal_responses(seat)` returns the rule-level options, including after a lock. To decide whether a client can still respond, match `response_status(seat)` against `TrackedResponse`.
+
+| Variant | Meaning |
+|---|---|
+| `NotApplicable` | No offer, inactive seat or the seat made the offer. |
+| `Unknown` | The observer cannot see the responding hand. |
+| `Ineligible` | The hand is known and has no legal response. |
+| `Pending(options)` | The seat has choices and no lock has been observed. |
+| `Locked { window_id, response }` | The seat has already submitted its response. |
+
+Only native and projected events report locks. A single-seat tracker retains only its own lock. MJAI does not supply private window state. The authoritative window ID and submission status come from the engine or seat observation.

@@ -37,7 +37,7 @@ pub use state::{
 #[cfg(feature = "replay")]
 pub(crate) use tracker::TrackedAgariError;
 pub use tracker::{
-    EventTracker, TrackedKan, TrackedPlayer, TrackedRound, TrackedTurn, TrackerError,
+    EventTracker, TrackedKan, TrackedPlayer, TrackedResponse, TrackedRound, TrackedTurn, TrackerError,
 };
 pub use window::{can_close_early, lock_response, resolve_window, WindowResolution};
 

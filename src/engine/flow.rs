@@ -1,11 +1,10 @@
-use crate::algorithm::{TileCounts, TileMask};
 use crate::core::{
     Action, Discard, DiscardKind, Hand, KitaTiles, Meld, MeldRef, Response, Seat, SeatMap, Tile,
     Wall,
 };
 use crate::rules::{FuritenEnd, GameConfig, KanDora, KanRevealPoint, RulesError, TenpaiTiles};
 
-use super::legality::retained_waits;
+use super::legality::SeatHandView;
 use super::settlement;
 use super::state::*;
 use super::{
@@ -461,8 +460,7 @@ impl Engine {
             // 可抢暗杠（国士）、加杠、拔北及舍牌只要命中听牌张，见逃即进入同巡振听。
             if facts.matches_wait {
                 self.update_furiten(seat, changes, |p| {
-                    p.furiten.temporary = true;
-                    p.furiten.riichi |= facts.could_ron && p.riichi.is_active();
+                    p.furiten.missed_response(facts, p.riichi);
                 });
             }
         }
@@ -513,7 +511,7 @@ impl Engine {
                 self.commit_kita(seat, drawn_tile, tile, changes);
             }
             ResponseSource::Discard { seat, discard_index, pending_riichi, origin } => {
-                if let Some(reason) = discard_abort(&self.table(), origin) {
+                if let Some(reason) = self.table().discard_abort(origin) {
                     self.end(EndReason::AbortiveDraw(reason), None);
                     return;
                 }
@@ -684,36 +682,7 @@ impl Engine {
 }
 
 fn discard_furiten(p: &PlayerState, policy: TenpaiTiles, tile_set: crate::core::TileSet) -> bool {
-    let river = p.discards.as_slice();
-    if river.is_empty() { return false; }
-    let Some(counts) = TileCounts::from_hand(&p.hand) else { return false };
-    let waits = retained_waits(&counts, &p.melds, &p.kita, policy, tile_set);
-    if waits.is_empty() { return false; }
-    let mut discarded = TileMask::EMPTY;
-    for d in river { discarded.insert(d.tile.tile_type()); }
-    discarded.intersects(waits)
-}
-
-fn discard_abort(view: &RoundView<'_>, origin: DiscardOrigin) -> Option<AbortReason> {
-    let rules = &view.config.play.abortive_draw;
-    if rules.four_wind_discards && view.opening_uninterrupted() {
-        if let [first] = view.players[Seat::EAST].discards.as_slice() {
-            let kind = first.tile.tile_type();
-            if kind.suit() == crate::core::Suit::Wind && view.players.values().all(|p| {
-                matches!(p.discards.as_slice(), [d] if d.tile.tile_type() == kind)
-            }) {
-                return Some(AbortReason::FourWindDiscards);
-            }
-        }
-    }
-    if rules.four_kans
-        && origin == (DiscardOrigin::AfterDraw { rinshan: true })
-        && view.kan_count() == 4
-        && view.players.values().filter(|p| p.melds.as_slice().iter().any(Meld::is_kan)).count() > 1
-    {
-        return Some(AbortReason::FourKans);
-    }
-    None
+    SeatHandView::from(p).discard_furiten(policy, tile_set)
 }
 
 #[cfg(test)]

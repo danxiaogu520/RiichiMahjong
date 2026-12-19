@@ -5,9 +5,9 @@ use crate::core::{
     TileType,
 };
 use crate::engine::{
-    ActionTurn, DiscardRef, EndReason, EndResult, EventTracker, FuritenState, GameChange,
+    ActionTurn, DiscardRef, EndReason, EndResult, FuritenState, GameChange,
     GameResult, GameStage, GameState, KanProposal, Phase, ResponseSlot, ResponseSource,
-    RiichiKind, RiichiState, RiichiSticks, RoundPlay, TrackedKan, TrackerError, WindowId,
+    RiichiKind, RiichiState, RiichiSticks, RoundPlay, WindowId,
 };
 use crate::rules::GameConfig;
 
@@ -364,101 +364,6 @@ pub fn project_changes(changes: &[GameChange], observer: Seat) -> Vec<SeatVisibl
     })).collect()
 }
 
-impl From<SeatKan> for TrackedKan {
-    fn from(value: SeatKan) -> Self {
-        match value {
-            SeatKan::Ankan { tiles } => Self::Ankan { tiles },
-            SeatKan::Kakan { tile, meld_index, pon_tiles, pon_called } => {
-                Self::Kakan { tile, meld_index, pon_tiles, pon_called }
-            }
-        }
-    }
-}
-
-impl EventTracker {
-    /// Applies a projected single-seat [`SeatVisibleChange`] without needing a wall
-    /// (ideal for network clients and `RunnerHandle::watch`).
-    pub fn apply_visible_change(&mut self, change: &SeatVisibleChange) -> Result<(), TrackerError> {
-        match change {
-            SeatVisibleChange::RoundStarted {
-                round_wind,
-                kyoku,
-                honba,
-                points,
-                riichi_sticks,
-                hand,
-                concealed_counts,
-                initial_dora_indicator,
-            } => {
-                let observer = self.observer().ok_or_else(|| {
-                    TrackerError::InconsistentState(
-                        "SeatVisibleChange requires an EventTracker::for_seat observer".into(),
-                    )
-                })?;
-                let mode = self.config().mode;
-                let hands = SeatMap::from_fn(mode, |seat| {
-                    if seat == observer {
-                        (Some(hand.clone()), concealed_counts[seat])
-                    } else {
-                        (None, concealed_counts[seat])
-                    }
-                });
-                self.start_round_internal(
-                    *round_wind,
-                    *kyoku,
-                    *honba,
-                    *points,
-                    *riichi_sticks,
-                    hands,
-                    *initial_dora_indicator,
-                )
-            }
-            SeatVisibleChange::DoraIndicatorRevealed { dora_indicator } => {
-                self.apply_dora_revealed(*dora_indicator)
-            }
-            SeatVisibleChange::TileDrawn { seat, tile, rinshan } => {
-                self.apply_tile_drawn(*seat, *tile, *rinshan)
-            }
-            SeatVisibleChange::RiichiDeclared { seat, declaration } => {
-                self.apply_riichi_declared(*seat, *declaration)
-            }
-            SeatVisibleChange::TileDiscarded { seat, discard_index, discard } => {
-                self.apply_tile_discarded(*seat, *discard_index, discard)
-            }
-            SeatVisibleChange::RiichiEstablished { seat, kind, declaration } => {
-                self.apply_riichi_established(*seat, *kind, *declaration)
-            }
-            SeatVisibleChange::IppatsuEnded { seat } => self.apply_ippatsu_ended(*seat),
-            SeatVisibleChange::FuritenChanged { seat, furiten } => {
-                self.apply_furiten_changed(*seat, *furiten)
-            }
-            SeatVisibleChange::ChiPonEstablished { seat, meld_index, meld, called_discard } => {
-                self.apply_call_established(*seat, *meld_index, meld, *called_discard)
-            }
-            SeatVisibleChange::KanDeclared { seat, proposal } => {
-                self.apply_kan_declared(*seat, (*proposal).into())
-            }
-            SeatVisibleChange::KanEstablished { seat, meld_index, meld, called_discard } => {
-                if let Some(reference) = called_discard {
-                    self.apply_call_established(*seat, *meld_index, meld, *reference)
-                } else {
-                    self.apply_own_kan_established(*seat, *meld_index, meld)
-                }
-            }
-            SeatVisibleChange::KitaDeclared { seat, tile } => self.apply_kita_declared(*seat, *tile),
-            SeatVisibleChange::KitaEstablished { seat, tile } => {
-                self.apply_kita_established(*seat, *tile)
-            }
-            SeatVisibleChange::RoundEnded { reason, result } => {
-                self.apply_round_ended(reason, result)
-            }
-            SeatVisibleChange::ResponseLocked { .. }
-            | SeatVisibleChange::RoundReady { .. }
-            | SeatVisibleChange::GameEnded { .. } => Ok(()),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeatHistoryUpdate {
@@ -516,6 +421,7 @@ mod tests {
     #[test]
     fn private_locks_do_not_change_another_seats_snapshot_or_cursor() {
         let (mut record, mut engine) = opened(rules());
+        use crate::engine::{EventTracker, TrackedResponse};
         let west_before = project_state(engine.state(), Seat::WEST);
         let west_history = record.seat_history(Seat::WEST).unwrap();
         let south_before = record.seat_history(Seat::SOUTH).unwrap();
@@ -527,6 +433,19 @@ mod tests {
         let south_after = record.seat_history(Seat::SOUTH).unwrap();
         assert_eq!(south_after.len(), south_before.len() + 1);
         assert_eq!(south_after.last().unwrap().cursor.raw(), south_after.len() as u64);
+        let mut south = EventTracker::for_seat(rules(), Seat::SOUTH).unwrap();
+        let mut west = EventTracker::for_seat(rules(), Seat::WEST).unwrap();
+        for change in south_after.iter().flat_map(|update| &update.changes) {
+            south.apply_visible_change(change).unwrap();
+        }
+        for change in west_history.iter().flat_map(|update| &update.changes) {
+            west.apply_visible_change(change).unwrap();
+        }
+        assert_eq!(south.response_status(Seat::SOUTH), TrackedResponse::Locked {
+            window_id: id(&engine), response: choice.clone(),
+        });
+        assert!(south.legal_responses(Seat::SOUTH).unwrap().contains(&choice));
+        assert_eq!(west.response_status(Seat::SOUTH), TrackedResponse::Unknown);
         let snap = record.seat_observation(Seat::SOUTH).unwrap();
         let SeatStage::Playing(round) = snap.stage else { unreachable!() };
         assert!(matches!(round.decision, Some(SeatDecision::Locked { response, .. }) if response == choice));

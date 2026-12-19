@@ -102,6 +102,25 @@ const RED_FIVE_PON: &str = r#"
 "#;
 
 #[test]
+fn visible_copies_follow_seat_knowledge_and_reset_each_round() {
+    let config = GameConfig::tenhou(GameMode::ThreePlayer, GameLength::Tonpuu);
+    let mut tracker = EventTracker::for_seat(config, Seat::WEST).unwrap();
+    assert_eq!(tracker.visible_counts(), None);
+    tracker.apply_mjai_event(&sanma_opening()).unwrap();
+    let opening = tracker.visible_counts().unwrap();
+    assert_eq!(opening.iter().sum::<u8>(), 14);
+    let mut discard = decode_jsonl(RED_FIVE_DISCARD).unwrap().into_iter();
+    tracker.apply_mjai_event(&discard.next().unwrap()).unwrap();
+    assert_eq!(tracker.visible_counts(), Some(opening));
+    tracker.apply_mjai_event(&discard.next().unwrap()).unwrap();
+    assert_eq!(tracker.remaining_invisible(TileType::PIN_5), Some(3));
+    apply_events(&mut tracker, RED_FIVE_PON);
+    assert_eq!(tracker.remaining_invisible(TileType::PIN_5), Some(1));
+    tracker.apply_mjai_event(&sanma_opening()).unwrap();
+    assert_eq!(tracker.visible_counts(), Some(opening));
+}
+
+#[test]
 fn sanma_replay_preserves_pon_identity_through_kakan_and_kita() {
     let config = GameConfig::tenhou(GameMode::ThreePlayer, GameLength::Tonpuu);
     let aka = config.agari.aka_dora;
@@ -404,4 +423,16 @@ fn audit_orders_legality_warnings_and_locates_a_broken_call() {
         "round 0 event 3: inconsistent table state: open call target {:?} differs from last discarder {:?}",
         Seat::WEST, Seat::EAST,
     ))));
+}
+
+#[test]
+fn audit_warns_when_known_hand_has_no_response() {
+    let mut events = vec![sanma_opening()];
+    events.extend(decode_jsonl(RED_FIVE_DISCARD).unwrap());
+    events.extend(decode_jsonl(r#"
+{"type":"hora","actor":2,"target":0,"pai":"5pr"}
+{"type":"end_kyoku"}
+"#).unwrap());
+    let audit = replay_mjai::from_events(events).unwrap().audit(None).unwrap();
+    assert!(audit.warnings().any(|w| w.event_index == 3 && w.detail.contains("ron")));
 }
