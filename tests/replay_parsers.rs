@@ -984,6 +984,30 @@ fn majsoul_notile_liuju_ankan_and_riichi_city_kakan_tsumo_and_suggested_configs(
 }
 
 #[test]
+fn native_replay_retains_rules_and_allows_explicit_overrides() {
+    use riichi_mahjong::record::GameRecord;
+    use riichi_mahjong::replay::Replay;
+    use riichi_mahjong::rules::GameConfig;
+
+    let mut config = GameConfig::tenhou(GameMode::ThreePlayer, GameLength::Tonpuu);
+    config.starting_points = 40_000;
+    let record = GameRecord::new(config.clone());
+    let replay = Replay::from_game_record(&record, None).unwrap();
+    assert_eq!(replay.suggested_config(), config);
+    assert_eq!(replay.audit(None).unwrap().config, config);
+
+    let fallback = GameConfig::majsoul(config.mode, config.length);
+    assert_eq!(replay.audit(Some(fallback.clone())).unwrap().config, fallback);
+
+    // Older serialized replays only contain the platform and rule hints.
+    let mut legacy = serde_json::to_value(&replay).unwrap();
+    legacy.as_object_mut().unwrap().remove("config").unwrap();
+    let restored: Replay = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(restored.suggested_config(), fallback);
+    assert_eq!(serde_json::to_value(restored).unwrap(), legacy);
+}
+
+#[test]
 fn external_and_native_replays_audit_through_event_tracker() {
     use riichi_mahjong::core::{Action, Response, SeatMap, Tile, TileType, Wall};
     use riichi_mahjong::engine::{Choice, ChoiceOptions, Engine, EventTracker, GameMessage, NextStep};
@@ -1091,7 +1115,11 @@ fn external_and_native_replays_audit_through_event_tracker() {
     assert_eq!(replay.rule_label.as_deref(), Some("Native Audit"));
     assert_eq!(replay.player_names(), vec!["E", "S", "W", "N"]);
 
-    let audit = replay.audit_strict(Some(config.clone())).unwrap();
+    let json = serde_json::to_string(&replay).unwrap();
+    let replay: Replay = serde_json::from_str(&json).unwrap();
+    let audit = replay.audit_strict(None).unwrap();
+    assert_eq!(audit.config, config);
+    assert_eq!(audit, replay.audit_strict(Some(config.clone())).unwrap());
     assert!(audit.is_strictly_legal());
     assert!(audit.game_end.is_verified());
     assert_eq!(audit.game_end.points_checked, 4);

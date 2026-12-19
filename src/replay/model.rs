@@ -122,6 +122,9 @@ pub struct ReplayRound {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Replay {
     pub platform: ReplayPlatform,
+    /// Complete rules from the native record. Older replays and external imports omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<GameConfig>,
     pub mode: GameMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length: Option<GameLength>,
@@ -135,8 +138,12 @@ pub struct Replay {
 }
 
 impl Replay {
-    /// Suggests a matching [`GameConfig`] preset based on source platform, mode, length, and red-dora flags.
+    /// Returns the recorded rules when available, otherwise infers a preset from the
+    /// platform, mode, length, and red-dora flags.
     pub fn suggested_config(&self) -> GameConfig {
+        if let Some(config) = &self.config {
+            return config.clone();
+        }
         let length = self.length.unwrap_or(GameLength::Hanchan);
         let mut config = match self.platform {
             ReplayPlatform::TenhouXml | ReplayPlatform::TenhouJson => {

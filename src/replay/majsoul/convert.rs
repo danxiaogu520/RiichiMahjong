@@ -607,6 +607,7 @@ pub(super) fn build_replay(
 
     Ok(Replay {
         platform,
+        config: None,
         mode,
         length: meta.length,
         red_fives: meta.red_fives_hint.unwrap_or(true) || has_red,
