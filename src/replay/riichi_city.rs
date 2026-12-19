@@ -148,6 +148,7 @@ pub fn parse_json(input: &str) -> Result<Replay, ReplayError> {
 
     Ok(Replay {
         platform: ReplayPlatform::RiichiCityJson,
+        config: None,
         mode,
         length,
         red_fives,

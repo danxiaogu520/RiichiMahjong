@@ -476,6 +476,7 @@ pub fn parse_xml(xml: &str) -> Result<Replay, ReplayError> {
 
     Ok(Replay {
         platform: ReplayPlatform::TenhouXml,
+        config: None,
         mode,
         length,
         red_fives,

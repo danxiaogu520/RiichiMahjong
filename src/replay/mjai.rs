@@ -228,6 +228,7 @@ pub fn from_events(events: Vec<Event>) -> Result<Replay, ReplayError> {
 
     Ok(Replay {
         platform: ReplayPlatform::Mjai,
+        config: None,
         mode,
         length: None,
         red_fives: has_red,
