@@ -1,6 +1,7 @@
 use crate::core::{Seat, SeatMap, Tile, TileType};
 
 use super::state::*;
+use super::legality::{Offer, OfferKind};
 
 /// Inspects the next step, returning `None` for internal automatic phases (useful in single-step tests).
 pub fn try_next_step(state: &GameState) -> Option<NextStep> {
@@ -48,71 +49,89 @@ pub fn options(state: &GameState, window_id: WindowId, seat: Seat) -> Option<Cho
     }
 }
 
-fn visible_set(round: &RoundView<'_>, observer: Seat) -> [bool; 136] {
-    let mut seen = [false; 136];
-    let mut mark = |tile: Tile| seen[usize::from(tile.id())] = true;
+/// Deduplicate physical tiles shared by discards, melds and pending offers.
+/// Each tile type uses four bits, one per physical copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct VisibleTiles([u8; 34]);
 
-    for &tile in round.player(observer).hand.tiles() {
-        mark(tile);
+impl VisibleTiles {
+    pub fn new() -> Self { Self([0; 34]) }
+
+    pub fn mark(&mut self, tile: Tile) {
+        self.0[tile.tile_type().index()] |= 1 << tile.copy_index();
     }
-    for player in round.players.values() {
-        for discard in player.discards.as_slice() {
-            mark(discard.tile);
+
+    #[cfg(feature = "mjai")]
+    pub fn contains(&self, tile: Tile) -> bool {
+        self.0[tile.tile_type().index()] & (1 << tile.copy_index()) != 0
+    }
+
+    pub fn player(&mut self, hand: Option<&crate::core::Hand>, melds: &crate::core::Melds,
+        discards: &crate::core::Discards, kita: &crate::core::KitaTiles) {
+        if let Some(hand) = hand {
+            for &tile in hand.tiles() { self.mark(tile); }
         }
-        for meld in player.melds.as_slice() {
-            for tile in meld.all_tiles() {
-                mark(tile);
-            }
+        for d in discards.as_slice() { self.mark(d.tile); }
+        for meld in melds.as_slice() {
+            for tile in meld.all_tiles() { self.mark(tile); }
         }
-        for &tile in player.kita.as_slice() {
-            mark(tile);
+        for &tile in kita.as_slice() { self.mark(tile); }
+    }
+
+    pub fn offer(&mut self, offer: Offer) {
+        if let OfferKind::Ankan(tiles) = offer.kind {
+            for tile in tiles { self.mark(tile); }
+        } else {
+            self.mark(offer.tile);
         }
+    }
+
+    fn tiles(&self) -> impl Iterator<Item = Tile> + '_ {
+        TileType::all().flat_map(|kind| {
+            let mask = self.0[kind.index()];
+            (0..4).filter_map(move |copy| {
+                if mask & (1 << copy) != 0 { kind.with_copy(copy) } else { None }
+            })
+        })
+    }
+
+    pub fn counts(&self) -> [u8; 34] {
+        self.0.map(|mask| mask.count_ones() as u8)
+    }
+
+    pub fn count(&self, kind: TileType) -> u8 {
+        self.0[kind.index()].count_ones() as u8
+    }
+}
+
+fn visible_set(round: &RoundView<'_>, observer: Seat) -> VisibleTiles {
+    let mut seen = VisibleTiles::new();
+    for &seat in round.mode().seats() {
+        let p = round.player(seat);
+        seen.player((seat == observer).then_some(&p.hand), &p.melds, &p.discards, &p.kita);
     }
     for index in 0..usize::from(round.revealed_indicator_count) {
-        if let Some(tile) = round.wall.dora_indicator(index) {
-            mark(tile);
-        }
+        if let Some(tile) = round.wall.dora_indicator(index) { seen.mark(tile); }
     }
-
     match round.phase {
         Phase::Action(ActionPhase {
             turn: ActionTurn::AfterDraw { drawn_tile, .. }, window,
-        }) if window.seat == observer => mark(*drawn_tile),
-        Phase::Response(ResponsePhase {
-            source: ResponseSource::Kan { seat, drawn_tile, proposal, .. }, ..
-        }) => {
-            if *seat == observer {
-                mark(*drawn_tile);
+        }) if window.seat == observer => seen.mark(*drawn_tile),
+        Phase::Response(response) => {
+            if let Some(offer) = response.source.offer(round) { seen.offer(offer); }
+            match response.source {
+                ResponseSource::Kan { seat, drawn_tile, .. }
+                | ResponseSource::Kita { seat, drawn_tile, .. } if seat == observer => seen.mark(drawn_tile),
+                _ => {}
             }
-            match proposal {
-                KanProposal::Kakan { tile, .. } => mark(*tile),
-                // 宣告暗杠已公开牌种，该牌种的四个副本均可确定。
-                KanProposal::Ankan { tiles, .. } => {
-                    for &tile in tiles {
-                        mark(tile);
-                    }
-                }
-            }
-        }
-        Phase::Response(ResponsePhase {
-            source: ResponseSource::Kita { seat, drawn_tile, tile, .. }, ..
-        }) => {
-            if *seat == observer {
-                mark(*drawn_tile);
-            }
-            mark(*tile);
         }
         Phase::End { result, .. } => {
             if let Some(details) = &result.agari {
-                mark(details.winning_tile);
-                for &tile in &details.ura_indicators {
-                    mark(tile);
-                }
+                seen.mark(details.winning_tile);
+                for &tile in &details.ura_indicators { seen.mark(tile); }
             }
             for hand in result.revealed_hands.values().flatten() {
-                for &tile in hand.tiles() {
-                    mark(tile);
-                }
+                for &tile in hand.tiles() { seen.mark(tile); }
             }
         }
         _ => {}
@@ -128,7 +147,7 @@ pub fn visible_tiles(state: &GameState, observer: Seat) -> Option<Vec<Tile>> {
         return None;
     }
     let seen = visible_set(&view, observer);
-    Some((0u8..136).filter(|&id| seen[usize::from(id)]).filter_map(Tile::from_id).collect())
+    Some(seen.tiles().collect())
 }
 
 /// Counts remaining unseen tiles per [`TileType::index()`] from `seat`'s perspective,
@@ -140,15 +159,11 @@ pub fn remaining_invisible(state: &GameState, observer: Seat) -> Option<[u8; 34]
         return None;
     }
     let tile_set = view.mode().tile_set();
-    let visible = visible_tiles(state, observer)?;
-    let mut remaining = std::array::from_fn(|index| {
+    let counts = visible_set(&view, observer).counts();
+    Some(std::array::from_fn(|index| {
         let kind = TileType::from_index(index as u8).expect("valid tile type index");
-        if tile_set.contains_type(kind) { 4 } else { 0 }
-    });
-    for tile in visible {
-        remaining[tile.tile_type().index()] -= 1;
-    }
-    Some(remaining)
+        if tile_set.contains_type(kind) { 4 - counts[index] } else { 0 }
+    }))
 }
 
 #[cfg(test)]
@@ -158,6 +173,30 @@ mod tests {
     use crate::engine::lock_response;
     use crate::engine::test_support::*;
     use crate::rules::{GameConfig, GameLength};
+
+    #[test]
+    fn visible_copies_are_unique_and_sorted_by_physical_id() {
+        let mut seen = VisibleTiles::new();
+        let mut expected = Vec::new();
+        for kind in TileType::all() {
+            for copy in 0..4 {
+                if (kind.index() + usize::from(copy)) % 3 != 0 {
+                    expected.push(kind.with_copy(copy).unwrap());
+                }
+            }
+        }
+        for &tile in expected.iter().rev() {
+            seen.mark(tile);
+            seen.mark(tile);
+        }
+        assert_eq!(seen.tiles().collect::<Vec<_>>(), expected);
+        let counts = seen.counts();
+        for kind in TileType::all() {
+            let n = expected.iter().filter(|t| t.tile_type() == kind).count() as u8;
+            assert_eq!(counts[kind.index()], n);
+            assert_eq!(seen.count(kind), n);
+        }
+    }
 
     #[test]
     fn options_use_window_and_seat_and_stop_after_lock() {

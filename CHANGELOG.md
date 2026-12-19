@@ -4,7 +4,23 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ## Unreleased
 
+### Added
+
+- `EventTracker::response_status` distinguishes hidden hands, ineligible seats,
+  pending choices and observed locks. `legal_responses` still returns rule-level
+  choices regardless of locks.
+
+### Changed
+
+- The engine and tracker share action and response generation. The tracker
+  now maintains visible tile counts incrementally.
+
 ### Fixed
+
+- Seat trackers count pending kan and kita declarations before replacement
+  draws and keep opponents' private locks and furiten updates hidden.
+- Replay audits flag illegal calls and ron when a known hand has no legal
+  response.
 
 - Native `Replay` conversions now retain the original rules through JSON
   round trips. Default audits use those rules unless the caller overrides them.

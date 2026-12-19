@@ -96,16 +96,6 @@ fn first_turn(round: &RoundView<'_>, seat: Seat) -> bool {
     round.opening_uninterrupted() && round.player(seat).discards.as_slice().is_empty()
 }
 
-fn can_declare_kan(round: &RoundView<'_>) -> bool {
-    round.kan_count() < 4 && round.wall.live_remaining() > 0 && round.wall.rinshan_remaining() > 0
-}
-
-fn can_declare_kita(round: &RoundView<'_>) -> bool {
-    round.config.agari.kita
-        && round.wall.live_remaining() > 0
-        && round.wall.rinshan_remaining() > 0
-}
-
 fn tsumo_method(round: &RoundView<'_>, seat: Seat, rinshan: bool) -> AgariMethod {
     draw_method(first_turn(round, seat), round.wall.live_remaining(), rinshan)
 }
@@ -122,22 +112,87 @@ pub(super) fn draw_method(first_turn: bool, live_remaining: usize, rinshan: bool
     }
 }
 
-fn ron_method(round: &RoundView<'_>, seat: Seat, source: &ResponseSource) -> AgariMethod {
-    match source {
-        ResponseSource::Kan { proposal: KanProposal::Kakan { .. }, .. } => AgariMethod::RobKakan,
-        ResponseSource::Kan { proposal: KanProposal::Ankan { .. }, .. } => AgariMethod::RobAnkan,
-        ResponseSource::Kita { .. } => AgariMethod::RobKita,
-        ResponseSource::Discard { .. } if round.wall.live_remaining() == 0 => AgariMethod::Houtei,
-        ResponseSource::Discard { .. } if seat != round.dealer && first_turn(round, seat) => {
-            AgariMethod::FirstRon
+/// The public part of a response source. A discard that aborts the round
+/// can still be won by ron, but no call can redirect play.
+#[derive(Clone, Copy)]
+pub(super) enum OfferKind {
+    Discard { abort: Option<AbortReason> },
+    Ankan([Tile; 4]),
+    Kakan,
+    Kita,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Offer {
+    pub seat: Seat,
+    pub tile: Tile,
+    pub kind: OfferKind,
+}
+
+impl OfferKind {
+    pub fn method(self, last: bool, first_ron: bool) -> AgariMethod {
+        match self {
+            Self::Ankan(_) => AgariMethod::RobAnkan,
+            Self::Kakan => AgariMethod::RobKakan,
+            Self::Kita => AgariMethod::RobKita,
+            Self::Discard { .. } if last => AgariMethod::Houtei,
+            Self::Discard { .. } if first_ron => AgariMethod::FirstRon,
+            Self::Discard { .. } => AgariMethod::Ron,
         }
-        ResponseSource::Discard { .. } => AgariMethod::Ron,
     }
 }
 
+pub(super) fn discard_abort<'a>(
+    config: &GameConfig, from_rinshan: bool,
+    players: impl Iterator<Item = (&'a Discards, &'a Melds, &'a KitaTiles)>,
+) -> Option<AbortReason> {
+    let rules = &config.play.abortive_draw;
+    if !(rules.four_wind_discards || rules.four_kans && from_rinshan) {
+        return None;
+    }
+    let mut four_winds = rules.four_wind_discards;
+    let mut wind = None;
+    let mut kans = 0;
+    let mut owners = 0;
+    for (discards, melds, kita) in players {
+        if four_winds {
+            four_winds = melds.is_empty() && kita.is_empty() && match discards.as_slice() {
+                [d] => {
+                    let kind = d.tile.tile_type();
+                    kind.suit() == crate::core::Suit::Wind && *wind.get_or_insert(kind) == kind
+                }
+                _ => false,
+            };
+        }
+        if !(four_winds || rules.four_kans && from_rinshan) { return None; }
+        if rules.four_kans && from_rinshan {
+            let count = melds.as_slice().iter().filter(|m| m.is_kan()).count();
+            kans += count;
+            owners += usize::from(count != 0);
+        }
+    }
+    if four_winds { Some(AbortReason::FourWindDiscards) }
+    else if kans == 4 && owners > 1 { Some(AbortReason::FourKans) }
+    else { None }
+}
+
 impl ResponseSource {
+    fn offer_kind(&self, round: &RoundView<'_>) -> OfferKind {
+        match *self {
+            Self::Kan { proposal: KanProposal::Ankan { tiles, .. }, .. } => OfferKind::Ankan(tiles),
+            Self::Kan { .. } => OfferKind::Kakan,
+            Self::Kita { .. } => OfferKind::Kita,
+            Self::Discard { origin, .. } => OfferKind::Discard { abort: round.discard_abort(origin) },
+        }
+    }
+
+    pub(super) fn offer(&self, round: &RoundView<'_>) -> Option<Offer> {
+        Some(Offer { seat: self.seat(), tile: self.offered_tile(round)?, kind: self.offer_kind(round) })
+    }
+
     pub fn agari_method(&self, round: &RoundView<'_>, winner: Seat) -> AgariMethod {
-        ron_method(round, winner, self)
+        self.offer_kind(round).method(round.wall.live_remaining() == 0,
+            winner != round.dealer && first_turn(round, winner))
     }
 }
 
@@ -154,7 +209,7 @@ impl ActionTurn {
 /// For delayed kan-dora rules, direct rinshan tsumo evaluates with the pending reveal count.
 /// Reads the wall without mutating it; actual reveals and [`super::GameChange`] events are emitted by `flow`.
 pub fn agari_context(round: &RoundView<'_>, seat: Seat, method: AgariMethod) -> AgariContext {
-    with_agari_context(round, seat, method, |ctx| AgariContext {
+    round.legality_table().with_context(seat, &round.player(seat).into(), method, |ctx| AgariContext {
         mode: ctx.mode,
         round_wind: ctx.round_wind,
         seat_wind: ctx.seat_wind,
@@ -175,48 +230,6 @@ fn indicator_prefix(
         used += 1;
     }
     &buffer[..used]
-}
-
-fn with_agari_context<T>(
-    round: &RoundView<'_>, seat: Seat, method: AgariMethod,
-    use_context: impl FnOnce(&AgariContextView<'_>) -> T,
-) -> T {
-    let config = round.config;
-    let mode = config.mode;
-    let reveal_on_tsumo = method == AgariMethod::Rinshan
-        && matches!(config.play.kan_dora, KanDora::DelayedOpen { reveal_on_tsumo: true, .. });
-    let count = if reveal_on_tsumo {
-        1 + round.kan_count()
-    } else {
-        usize::from(round.revealed_indicator_count)
-    };
-    let player = round.player(seat);
-    let riichi = player.riichi;
-    let ura_count = match (riichi.is_active(), config.agari.ura_dora) {
-        (false, _) | (_, UraDora::Disabled) => 0,
-        (true, UraDora::FirstIndicator) => count.min(1),
-        (true, UraDora::AllRevealed) => count,
-    };
-    let filler = Tile::from_id(0).expect("valid tile");
-    let mut omote = [filler; 5];
-    let mut ura = [filler; 5];
-    use_context(&AgariContextView {
-        mode,
-        round_wind: round.round_wind,
-        seat_wind: seat.seat_wind_in(round.dealer, mode),
-        method,
-        riichi: riichi.into(),
-        kita: player.kita.as_slice(),
-        dora_indicators: indicator_prefix(&mut omote, count, |i| round.wall.dora_indicator(i)),
-        ura_indicators: indicator_prefix(&mut ura, ura_count, |i| round.wall.ura_indicator(i)),
-    })
-}
-
-fn may_agari(round: &RoundView<'_>, seat: Seat, tile: Tile, method: AgariMethod) -> bool {
-    let player = round.player(seat);
-    with_agari_context(round, seat, method, |ctx| {
-        can_agari_view(&player.hand, &player.melds, tile, ctx, &round.config.agari).unwrap_or(false)
-    })
 }
 
 /// Removes a candidate concealed triplet from canonical decompositions prior to ankan.
@@ -254,55 +267,24 @@ fn same_shapes(
     })
 }
 
+#[cfg(test)]
 fn riichi_ankan_allowed(round: &RoundView<'_>, seat: Seat, drawn: Tile, kind: TileType) -> bool {
-    let player = round.player(seat);
-    let policy = round.config.play.riichi.ankan;
-    let tenpai_tiles = round.config.play.tenpai_tiles;
-    if policy == RiichiAnkan::Disabled || drawn.tile_type() != kind {
-        return false;
-    }
-    let Some(before) = TileCounts::from_hand(&player.hand) else { return false };
-    if before.get(kind) != 3 {
-        return false;
-    }
-    let mut after = before;
-    for _ in 0..3 {
-        after.remove(kind).expect("three concealed copies");
-    }
-
-    let tile_set = round.mode().tile_set();
-    let old_waits = retained_waits(&before, &player.melds, &player.kita, tenpai_tiles, tile_set);
-    let mut new_waits = retained_waits(&after, &player.melds, &player.kita, tenpai_tiles, tile_set);
-    if tenpai_tiles == TenpaiTiles::IncludeOwnMelds {
-        new_waits.remove(kind);
-    }
-    if old_waits.is_empty() || old_waits != new_waits { return false; }
-    if policy == RiichiAnkan::KeepWaits { return true; }
-    let context = (policy == RiichiAnkan::KeepYaku).then(|| AgariContext {
-        mode: round.mode(),
-        round_wind: round.round_wind,
-        seat_wind: seat.seat_wind_in(round.dealer, round.mode()),
-        method: AgariMethod::Ron,
-        riichi: crate::algorithm::AgariRiichi::None,
-        kita: player.kita.as_slice().to_vec(),
-        dora_indicators: Vec::new(),
-        ura_indicators: Vec::new(),
-    });
-    old_waits.iter().all(|win| same_shapes(&before, &after, kind, win, |candidate| {
-        context.as_ref().is_none_or(|ctx| candidate.retains_ankan_yaku(
-            &player.hand, &player.melds, kind, win, ctx, &round.config.agari,
-        ))
-    }))
+    riichi_ankan_allowed_view(&round.legality_table(), seat, &round.player(seat).into(), drawn, kind)
 }
 
 /// Computes kuikae-forbidden tile types shared by call generation and `AfterCall` phases,
 /// returned in ascending tile-type index order.
 pub fn forbidden_after_call(policy: KuikaeBan, called: Tile, response: &Response) -> Vec<TileType> {
+    forbidden_mask(policy, called, response).iter().collect()
+}
+
+// Candidate checks need membership only. Materialize the ordered list once a call stands.
+fn forbidden_mask(policy: KuikaeBan, called: Tile, response: &Response) -> TileMask {
     if policy == KuikaeBan::Disabled || !matches!(response, Response::Chi { .. } | Response::Pon { .. }) {
-        return Vec::new();
+        return TileMask::EMPTY;
     }
     let kind = called.tile_type();
-    let mut forbidden = vec![kind];
+    let mut forbidden = TileMask::singleton(kind);
     if let (KuikaeBan::SameTileAndSuji, Response::Chi { tiles }) = (policy, response) {
         let a = tiles[0].tile_type().ordinal();
         let b = tiles[1].tile_type().ordinal();
@@ -314,117 +296,18 @@ pub fn forbidden_after_call(policy: KuikaeBan, called: Tile, response: &Response
         } else {
             None
         };
-        forbidden.extend(suji);
+        if let Some(tile) = suji { forbidden.insert(tile); }
     }
-    forbidden.sort_unstable();
     forbidden
-}
-
-fn may_declare_riichi(round: &RoundView<'_>, seat: Seat) -> bool {
-    let player = round.player(seat);
-    let rules = &round.config.play.riichi;
-    if player.riichi.is_active() || player.melds.as_slice().iter().any(Meld::is_open) {
-        return false;
-    }
-    let points = round.points[seat];
-    if riichi_balances(points, round.riichi_sticks).is_none()
-        || rules.min_points.is_some_and(|min| i64::from(points) < i64::from(min))
-    {
-        return false;
-    }
-    let left = round.wall.live_remaining();
-    match rules.wall {
-        RiichiWall::Any => true,
-        RiichiWall::LiveTileRemaining => left >= 1,
-        RiichiWall::OwnDrawRemaining => left >= round.mode().player_count(),
-    }
-}
-
-fn draw_options(round: &RoundView<'_>, seat: Seat, drawn: Tile, rinshan: bool) -> Vec<Action> {
-    let player = round.player(seat);
-    let riichi = player.riichi.is_active();
-    let mut tiles = player.hand.tiles().to_vec();
-    tiles.push(drawn);
-    tiles.sort_unstable();
-
-    let mut options = if riichi {
-        vec![Action::Discard(drawn)]
-    } else {
-        tiles.iter().copied().map(Action::Discard).collect()
-    };
-    let Some(mut complete) = TileCounts::from_hand(&player.hand) else { return options };
-    if complete.add(drawn.tile_type()).is_none() {
-        return options;
-    }
-
-    if may_declare_riichi(round, seat) {
-        // 同种牌的切后牌理相同；保留每一张可作为宣言牌的实体。
-        let mut tenpai_after = [None; 34];
-        for &tile in &tiles {
-            let kind = tile.tile_type();
-            let tenpai = tenpai_after[kind.index()].get_or_insert_with(|| {
-                let mut after = complete;
-                after.remove(kind).expect("discard is in the hand");
-                counts_tenpai(
-                    &after,
-                    &player.melds,
-                    &player.kita,
-                    round.config.play.tenpai_tiles,
-                    round.mode().tile_set(),
-                )
-            });
-            if *tenpai {
-                options.push(Action::Riichi(tile));
-            }
-        }
-    }
-
-    if may_agari(round, seat, drawn, tsumo_method(round, seat, rinshan)) {
-        options.push(Action::Tsumo);
-    }
-    if can_declare_kan(round) {
-        for kind in round.mode().tile_set().tile_types().filter(|&t| complete.get(t) == 4) {
-            if !riichi || riichi_ankan_allowed(round, seat, drawn, kind) {
-                options.push(Action::Ankan(kind));
-            }
-        }
-        if !riichi {
-            for (meld_index, meld) in player.melds.as_slice().iter().enumerate() {
-                if let Meld::Pon { called, .. } = meld {
-                    for &tile in tiles.iter().filter(|tile| tile.tile_type() == called.tile_type()) {
-                        options.push(Action::Kakan { tile, meld_index });
-                    }
-                }
-            }
-        }
-    }
-    if can_declare_kita(round) {
-        if riichi {
-            if drawn.tile_type() == TileType::NORTH {
-                options.push(Action::Kita(drawn));
-            }
-        } else {
-            for &tile in tiles.iter().filter(|tile| tile.tile_type() == TileType::NORTH) {
-                options.push(Action::Kita(tile));
-            }
-        }
-    }
-    if !rinshan && !riichi && round.config.play.abortive_draw.kyuushu_kyuuhai
-        && first_turn(round, seat)
-        && TileType::all().filter(|&kind| kind.is_terminal_or_honor() && complete.get(kind) > 0).count() >= 9
-    {
-        options.push(Action::KyuushuKyuuhai);
-    }
-    options
 }
 
 pub fn action_window(
     round: &RoundView<'_>, window_id: WindowId, seat: Seat, turn: &ActionTurn,
 ) -> ActionWindow {
     let options = match turn {
-        ActionTurn::AfterDraw { drawn_tile, rinshan, .. } => draw_options(round, seat, *drawn_tile, *rinshan),
-        ActionTurn::AfterCall { forbidden } => round.player(seat).hand.tiles().iter()
-            .filter(|tile| !forbidden.contains(&tile.tile_type())).copied().map(Action::Discard).collect(),
+        ActionTurn::AfterDraw { drawn_tile, rinshan, .. } =>
+            legal_draw_actions(&round.legality_table(), seat, &round.player(seat).into(), *drawn_tile, *rinshan),
+        ActionTurn::AfterCall { forbidden } => legal_call_actions(&round.player(seat).hand, forbidden),
     };
     ActionWindow { window_id, seat, options }
 }
@@ -436,91 +319,8 @@ fn can_discard_after_call(
         Response::Chi { tiles } | Response::Pon { tiles } => tiles,
         _ => return false,
     };
-    let forbidden = forbidden_after_call(policy, offered, response);
-    hand.tiles().iter().any(|tile| !spent.contains(tile) && !forbidden.contains(&tile.tile_type()))
-}
-
-fn append_calls(
-    options: &mut Vec<Response>, round: &RoundView<'_>, seat: Seat, source: Seat, offered: Tile,
-) {
-    let mode = round.mode();
-    let player = round.player(seat);
-    let hand = &player.hand;
-    let kind = offered.tile_type();
-    let policy = round.config.play.kuikae;
-    let same: Vec<_> = hand.tiles().iter().copied().filter(|t| t.tile_type() == kind).collect();
-
-    for (i, &a) in same.iter().enumerate() {
-        for &b in &same[i + 1..] {
-            let pon = Response::Pon { tiles: [a, b] };
-            if can_discard_after_call(hand, offered, &pon, policy) {
-                options.push(pon);
-            }
-        }
-    }
-    if let [a, b, c] = same.as_slice() {
-        if can_declare_kan(round) {
-            options.push(Response::Minkan { tiles: [*a, *b, *c] });
-        }
-    }
-
-    if !mode.allows_chi() || seat != source.next_in(mode) || !kind.is_number() {
-        return;
-    }
-    for (left, right) in [(-2, -1), (-1, 1), (1, 2)] {
-        let (Some(a), Some(b)) = (kind.neighbor(left), kind.neighbor(right)) else { continue };
-        for &first in hand.tiles().iter().filter(|tile| tile.tile_type() == a) {
-            for &second in hand.tiles().iter().filter(|tile| tile.tile_type() == b) {
-                let chi = Response::Chi { tiles: [first, second] };
-                if can_discard_after_call(hand, offered, &chi, policy) {
-                    options.push(chi);
-                }
-            }
-        }
-    }
-}
-
-/// These discards may still be robbed by ron, while chi/pon/kan calls can no longer redirect play.
-fn abort_before_calls(round: &RoundView<'_>, source: &ResponseSource, offered: Tile) -> bool {
-    let rules = &round.config.play.abortive_draw;
-    if rules.four_wind_discards && offered.tile_type().suit() == crate::core::Suit::Wind
-        && round.opening_uninterrupted()
-        && round.players.values().all(|p| {
-            matches!(p.discards.as_slice(), [d] if d.tile.tile_type() == offered.tile_type())
-        })
-    {
-        return true;
-    }
-    if rules.four_kans && matches!(source, ResponseSource::Discard {
-        origin: DiscardOrigin::AfterDraw { rinshan: true }, ..
-    }) && round.kan_count() == 4 {
-        return round.players.values().filter(|p| p.melds.as_slice().iter().any(Meld::is_kan)).count() > 1;
-    }
-    false
-}
-
-fn response_facts(
-    round: &RoundView<'_>, seat: Seat, source: &ResponseSource, offered: Tile,
-) -> ResponseFacts {
-    let rob_ankan = matches!(source, ResponseSource::Kan { proposal: KanProposal::Ankan { .. }, .. });
-    if rob_ankan && !round.config.agari.kokushi_rob_ankan {
-        return ResponseFacts::default();
-    }
-    let player = round.player(seat);
-    let Some(counts) = TileCounts::from_hand(&player.hand) else { return ResponseFacts::default() };
-    let kind = offered.tile_type();
-    if player.hand.len() + 3 * player.melds.len() != 13
-        || !available_wait(&counts, &player.melds, &player.kita, kind, round.config.play.tenpai_tiles)
-    {
-        return ResponseFacts::default();
-    }
-    with_agari_context(round, seat, ron_method(round, seat, source), |ctx| {
-        let (matches_wait, could_ron) = ron_agari_view(
-            &player.hand, &player.melds, &counts, offered, ctx, &round.config.agari,
-            player.furiten.is_furiten(),
-        );
-        ResponseFacts { matches_wait, could_ron }
-    })
+    let forbidden = forbidden_mask(policy, offered, response);
+    hand.tiles().iter().any(|tile| !spent.contains(tile) && !forbidden.contains(tile.tile_type()))
 }
 
 /// Returns `None` if the discard reference cannot be located in this round.
@@ -528,36 +328,79 @@ fn response_facts(
 pub fn response_window(
     round: &RoundView<'_>, window_id: WindowId, source: &ResponseSource,
 ) -> Option<ResponseWindow> {
-    let offered = source.offered_tile(round)?;
-    let source_seat = source.seat();
+    let offer = source.offer(round)?;
+    let table = round.legality_table();
     let mode = round.mode();
-    let calls_allowed = matches!(source, ResponseSource::Discard { .. })
-        && round.wall.live_remaining() > 0
-        && !abort_before_calls(round, source, offered);
-
     let mut facts = SeatMap::filled(mode, ResponseFacts::default());
     let mut slots = SeatMap::from_fn(mode, |_| ResponseSlot::Ineligible);
     for &seat in mode.seats() {
-        if seat == source_seat {
-            continue;
-        }
-        facts[seat] = response_facts(round, seat, source, offered);
-        let mut options = Vec::new();
-        if facts[seat].could_ron {
-            options.push(Response::Ron);
-        }
-        if calls_allowed && !round.player(seat).riichi.is_active() {
-            append_calls(&mut options, round, seat, source_seat, offered);
-        }
-        if !options.is_empty() {
-            options.push(Response::Pass);
-            slots[seat] = ResponseSlot::Pending { options };
+        if seat == offer.seat { continue; }
+        let evaluation = legal_seat_responses(&table, seat, &round.player(seat).into(), offer);
+        facts[seat] = evaluation.facts;
+        if !evaluation.options.is_empty() {
+            slots[seat] = ResponseSlot::Pending { options: evaluation.options };
         }
     }
     Some(ResponseWindow { window_id, slots, facts })
 }
 
-/// Public table facts needed for wall-less legality checks (shared by [`EventTracker`] and [`Engine`]).
+impl RoundView<'_> {
+    pub(super) fn discard_abort(&self, origin: DiscardOrigin) -> Option<AbortReason> {
+        discard_abort(self.config, matches!(origin, DiscardOrigin::AfterDraw { rinshan: true }),
+            self.players.values().map(|p| (&p.discards, &p.melds, &p.kita)))
+    }
+
+    fn legality_table(&self) -> LegalityTable<'_> {
+        LegalityTable {
+            config: self.config, points: self.points, riichi_sticks: self.riichi_sticks,
+            round_wind: self.round_wind, dealer: self.dealer,
+            live_remaining: self.wall.live_remaining(), rinshan_remaining: self.wall.rinshan_remaining(),
+            kan_count: self.kan_count(), opening_uninterrupted: self.opening_uninterrupted(),
+            indicators: Indicators::Wall { wall: self.wall, revealed: self.revealed_indicator_count },
+        }
+    }
+}
+
+/// Only the authoritative table can preview delayed kan dora and ura.
+pub(super) enum Indicators<'a> {
+    Wall { wall: &'a crate::core::Wall, revealed: u8 },
+    Visible(&'a [Tile]),
+}
+
+impl LegalityTable<'_> {
+    fn with_context<T>(&self, seat: Seat, player: &SeatHandView<'_>, method: AgariMethod,
+        evaluate: impl FnOnce(&AgariContextView<'_>) -> T) -> T {
+        let filler = Tile::from_id(0).expect("valid tile");
+        let mut omote = [filler; 5];
+        let mut ura = [filler; 5];
+        let (dora_indicators, ura_indicators) = match self.indicators {
+            Indicators::Visible(visible) => (visible, &[][..]),
+            Indicators::Wall { wall, revealed } => {
+                let reveal_on_tsumo = method == AgariMethod::Rinshan
+                    && matches!(self.config.play.kan_dora, KanDora::DelayedOpen { reveal_on_tsumo: true, .. });
+                let count = if reveal_on_tsumo { 1 + self.kan_count } else { usize::from(revealed) };
+                let ura_count = match (player.riichi.is_active(), self.config.agari.ura_dora) {
+                    (false, _) | (_, UraDora::Disabled) => 0,
+                    (true, UraDora::FirstIndicator) => count.min(1),
+                    (true, UraDora::AllRevealed) => count,
+                };
+                (indicator_prefix(&mut omote, count, |i| wall.dora_indicator(i)),
+                 indicator_prefix(&mut ura, ura_count, |i| wall.ura_indicator(i)))
+            }
+        };
+        evaluate(&AgariContextView {
+            mode: self.config.mode, round_wind: self.round_wind,
+            seat_wind: seat.seat_wind_in(self.dealer, self.config.mode),
+            method, riichi: player.riichi.into(), kita: player.kita.as_slice(),
+            dora_indicators, ura_indicators,
+        })
+    }
+
+    fn can_kan(&self) -> bool {
+        self.kan_count < 4 && self.live_remaining > 0 && self.rinshan_remaining > 0
+    }
+}
+
 pub(super) struct LegalityTable<'a> {
     pub config: &'a GameConfig,
     pub points: &'a SeatMap<i32>,
@@ -568,7 +411,7 @@ pub(super) struct LegalityTable<'a> {
     pub rinshan_remaining: usize,
     pub kan_count: usize,
     pub opening_uninterrupted: bool,
-    pub dora_indicators: &'a [Tile],
+    pub indicators: Indicators<'a>,
 }
 
 pub(super) struct SeatHandView<'a> {
@@ -578,6 +421,30 @@ pub(super) struct SeatHandView<'a> {
     pub kita: &'a KitaTiles,
     pub riichi: RiichiState,
     pub furiten: FuritenState,
+}
+
+impl<'a> From<&'a PlayerState> for SeatHandView<'a> {
+    fn from(p: &'a PlayerState) -> Self {
+        Self { hand: &p.hand, melds: &p.melds, discards: &p.discards, kita: &p.kita,
+            riichi: p.riichi, furiten: p.furiten }
+    }
+}
+
+impl SeatHandView<'_> {
+    pub fn discard_furiten(&self, policy: TenpaiTiles, tile_set: TileSet) -> bool {
+        let river = self.discards.as_slice();
+        if river.is_empty() || self.hand.len() + 3 * self.melds.len() != 13 { return false; }
+        let Some(counts) = TileCounts::from_hand(self.hand) else { return false };
+        let waits = retained_waits(&counts, self.melds, self.kita, policy, tile_set);
+        river.iter().any(|d| waits.contains(d.tile.tile_type()))
+    }
+}
+
+impl FuritenState {
+    pub(super) fn missed_response(&mut self, facts: ResponseFacts, riichi: RiichiState) {
+        self.temporary |= facts.matches_wait;
+        self.riichi |= facts.could_ron && riichi.is_active();
+    }
 }
 
 pub(super) fn legal_draw_actions(
@@ -640,23 +507,13 @@ pub(super) fn legal_draw_actions(
 
     let first_turn = table.opening_uninterrupted && player.discards.as_slice().is_empty();
     let method = draw_method(first_turn, table.live_remaining, rinshan);
-    let ctx = AgariContextView {
-        mode,
-        round_wind: table.round_wind,
-        seat_wind: seat.seat_wind_in(table.dealer, mode),
-        method,
-        riichi: player.riichi.into(),
-        kita: player.kita.as_slice(),
-        dora_indicators: table.dora_indicators,
-        ura_indicators: &[],
-    };
-    if can_agari_view(player.hand, player.melds, drawn, &ctx, &table.config.agari).unwrap_or(false)
-    {
+    if table.with_context(seat, player, method, |ctx| {
+        can_agari_view(player.hand, player.melds, drawn, ctx, &table.config.agari).unwrap_or(false)
+    }) {
         options.push(Action::Tsumo);
     }
 
-    let can_kan = table.kan_count < 4 && table.live_remaining > 0 && table.rinshan_remaining > 0;
-    if can_kan {
+    if table.can_kan() {
         for kind in mode.tile_set().tile_types().filter(|&t| complete.get(t) == 4) {
             let allowed = !riichi || riichi_ankan_allowed_view(table, seat, player, drawn, kind);
             if allowed {
@@ -767,21 +624,24 @@ pub(super) fn legal_call_actions(hand: &Hand, forbidden: &[TileType]) -> Vec<Act
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct ResponseEvaluation {
+    pub facts: ResponseFacts,
+    pub options: Vec<Response>,
+}
+
 pub(super) fn legal_seat_responses(
-    table: &LegalityTable<'_>,
-    seat: Seat,
-    player: &SeatHandView<'_>,
-    source_seat: Seat,
-    offered: Tile,
-    method: AgariMethod,
-    calls_allowed: bool,
-    rob_ankan: bool,
-) -> (ResponseFacts, Vec<Response>) {
+    table: &LegalityTable<'_>, seat: Seat, player: &SeatHandView<'_>, offer: Offer,
+) -> ResponseEvaluation {
     let mode = table.config.mode;
-    let facts = if rob_ankan && !table.config.agari.kokushi_rob_ankan {
+    let offered = offer.tile;
+    let source_seat = offer.seat;
+    let calls_allowed = matches!(offer.kind, OfferKind::Discard { abort: None });
+    let method = offer.kind.method(table.live_remaining == 0,
+        seat != table.dealer && table.opening_uninterrupted && player.discards.as_slice().is_empty());
+    let copies = player.hand.counts();
+    let facts = if matches!(offer.kind, OfferKind::Ankan(_)) && !table.config.agari.kokushi_rob_ankan {
         ResponseFacts::default()
-    } else if let Some(counts) = TileCounts::from_hand(player.hand) {
+    } else if let Some(counts) = TileCounts::from_array(copies) {
         let kind = offered.tile_type();
         if player.hand.len() + 3 * player.melds.len() == 13
             && available_wait(
@@ -792,26 +652,11 @@ pub(super) fn legal_seat_responses(
                 table.config.play.tenpai_tiles,
             )
         {
-            let ctx = AgariContextView {
-                mode,
-                round_wind: table.round_wind,
-                seat_wind: seat.seat_wind_in(table.dealer, mode),
-                method,
-                riichi: player.riichi.into(),
-                kita: player.kita.as_slice(),
-                dora_indicators: table.dora_indicators,
-                ura_indicators: &[],
-            };
-            let (matches_wait, could_ron) = ron_agari_view(
-                player.hand,
-                player.melds,
-                &counts,
-                offered,
-                &ctx,
-                &table.config.agari,
-                player.furiten.is_furiten(),
-            );
-            ResponseFacts { matches_wait, could_ron }
+            table.with_context(seat, player, method, |ctx| {
+                let (matches_wait, could_ron) = ron_agari_view(player.hand, player.melds,
+                    &counts, offered, ctx, &table.config.agari, player.furiten.is_furiten());
+                ResponseFacts { matches_wait, could_ron }
+            })
         } else {
             ResponseFacts::default()
         }
@@ -827,19 +672,26 @@ pub(super) fn legal_seat_responses(
         let hand = player.hand;
         let kind = offered.tile_type();
         let policy = table.config.play.kuikae;
-        let same: Vec<_> = hand.tiles().iter().copied().filter(|t| t.tile_type() == kind).collect();
-        for (i, &a) in same.iter().enumerate() {
-            for &b in &same[i + 1..] {
-                let pon = Response::Pon { tiles: [a, b] };
-                if can_discard_after_call(hand, offered, &pon, policy) {
-                    options.push(pon);
+        // Hand is sorted by physical ID. Use the same counts as the ron check
+        // to skip impossible calls and borrow each contiguous group of copies.
+        let group = |kind: TileType| {
+            let start = hand.tiles().partition_point(|tile| tile.tile_type() < kind);
+            &hand.tiles()[start..start + usize::from(copies[kind.index()])]
+        };
+        if copies[kind.index()] >= 2 {
+            let same = group(kind);
+            for (i, &a) in same.iter().enumerate() {
+                for &b in &same[i + 1..] {
+                    let pon = Response::Pon { tiles: [a, b] };
+                    if can_discard_after_call(hand, offered, &pon, policy) {
+                        options.push(pon);
+                    }
                 }
             }
-        }
-        let can_kan = table.kan_count < 4 && table.live_remaining > 0 && table.rinshan_remaining > 0;
-        if let [a, b, c] = same.as_slice() {
-            if can_kan {
-                options.push(Response::Minkan { tiles: [*a, *b, *c] });
+            if let [a, b, c] = same {
+                if table.can_kan() {
+                    options.push(Response::Minkan { tiles: [*a, *b, *c] });
+                }
             }
         }
         if mode.allows_chi() && seat == source_seat.next_in(mode) && kind.is_number() {
@@ -847,8 +699,10 @@ pub(super) fn legal_seat_responses(
                 let (Some(a), Some(b)) = (kind.neighbor(left), kind.neighbor(right)) else {
                     continue;
                 };
-                for &first in hand.tiles().iter().filter(|tile| tile.tile_type() == a) {
-                    for &second in hand.tiles().iter().filter(|tile| tile.tile_type() == b) {
+                if copies[a.index()] == 0 || copies[b.index()] == 0 { continue; }
+                let right_tiles = group(b);
+                for &first in group(a) {
+                    for &second in right_tiles {
                         let chi = Response::Chi { tiles: [first, second] };
                         if can_discard_after_call(hand, offered, &chi, policy) {
                             options.push(chi);
@@ -861,7 +715,7 @@ pub(super) fn legal_seat_responses(
     if !options.is_empty() {
         options.push(Response::Pass);
     }
-    (facts, options)
+    ResponseEvaluation { facts, options }
 }
 
 #[derive(PartialEq, Eq)]
@@ -1266,6 +1120,35 @@ mod tests {
         assert_eq!(forbidden_after_call(KuikaeBan::SameTileAndSuji, called, &middle), vec![TileType::MAN_4]);
         let pon = Response::Pon { tiles: [tile(TileType::MAN_4, 0), tile(TileType::MAN_4, 1)] };
         assert_eq!(forbidden_after_call(KuikaeBan::SameTileAndSuji, called, &pon), vec![TileType::MAN_4]);
+    }
+
+    #[test]
+    fn response_options_preserve_physical_combinations_and_order() {
+        let mut game = playing();
+        let kind = TileType::MAN_5;
+        publish_discard(&mut game, tile(kind, 3));
+        set_player(&mut game, Seat::SOUTH, player("344555667m123p9s", vec![], vec![]));
+        let w = response_window(&game.round_view().unwrap(), ID, &discard_source()).unwrap();
+        let five = |i| tile(kind, i);
+        let mut expected = vec![
+            Response::Pon { tiles: [five(0), five(1)] },
+            Response::Pon { tiles: [five(0), five(2)] },
+            Response::Pon { tiles: [five(1), five(2)] },
+            Response::Minkan { tiles: [five(0), five(1), five(2)] },
+        ];
+        for (a, b, na, nb) in [
+            (TileType::MAN_3, TileType::MAN_4, 1, 2),
+            (TileType::MAN_4, TileType::MAN_6, 2, 2),
+            (TileType::MAN_6, TileType::MAN_7, 2, 1),
+        ] {
+            for i in 0..na {
+                for j in 0..nb {
+                    expected.push(Response::Chi { tiles: [tile(a, i), tile(b, j)] });
+                }
+            }
+        }
+        expected.push(Response::Pass);
+        assert_eq!(choices(&w.slots[Seat::SOUTH]), expected);
     }
 
     #[test]
