@@ -214,6 +214,7 @@ pub fn from_game_record(
 
     Ok(Replay {
         platform: ReplayPlatform::NativeRecord,
+        config: Some(record.config.clone()),
         mode,
         length: Some(record.config.length),
         red_fives: aka_dora.is_enabled(),

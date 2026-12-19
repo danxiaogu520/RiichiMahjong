@@ -15,7 +15,7 @@
 | **Mahjong Soul JSON** | `replay::majsoul::parse_json` / `parse_json_bytes` | Community-decoded Mahjong Soul JSON (action arrays, `{"actions":...}`, `{"head":..., "data":...}`), supports `.gz` | 4P / 3P |
 | **Riichi City JSON** | `replay::riichi_city::parse_json` / `parse_json_bytes` | Native `handRecord` / `handEventRecord` JSON (supports `{"code":0,"data":...}` envelopes and string or object `data`), automatically aligns seating to the East 1 dealer and parses wall dora/ura indicators and 3-player kita | 4P / 3P |
 | **MJAI JSONL** | `replay::mjai::parse_jsonl` / `parse_jsonl_bytes` | Plain or `.gz` MJAI JSONL (supports both `kita` and `nukidora` aliases) | 4P / 3P |
-| **Native Record Export** | `Replay::from_game_record` / `Replay::from_archived_record` | Canonical constructors losslessly converting a `GameRecord` or metadata-bearing `ArchivedRecord` into `Replay` / MJAI | 4P / 3P |
+| **Native Record Export** | `Replay::from_game_record` / `Replay::from_archived_record` | Converts native records into `Replay`, preserving the full `GameConfig` in `Replay.config`. MJAI JSONL exports carry only the event stream. | 4P / 3P |
 
 ## Unified Output, Legality Auditing, and Review Integration
 
@@ -23,7 +23,7 @@ All parsers produce a unified `Replay`, preserving original platform player meta
 
 - `replay.to_mjai_events()` / `replay.to_mjai_jsonl()`: Export the full omniscient MJAI event stream.
 - `replay.seat_mjai_events(seat)`: Masks other seats' initial hands and draws as `?` for the specified observer seat, ready to feed directly into `riichi_mahjong::mortal::review_mjai_events` (requires the `mortal` feature) for Mortal review.
-- `replay.suggested_config()`: Maps platform, mode, length (`GameLength::Tonpuu` or `GameLength::Hanchan`), and red-dora flags to the corresponding `GameConfig::tenhou`, `GameConfig::majsoul`, or `GameConfig::riichi_city` preset.
+- `replay.suggested_config()` returns the recorded rules when available, including after a `Replay` JSON round trip. For external imports and older replays without `config`, it infers a preset from the platform, mode, length, and red-dora flags.
 - `replay.audit(Some(config))` and `replay.audit_strict(Some(config))`: Replay events through the wall-less `riichi_mahjong::engine::EventTracker` to verify tile ownership, turn transitions, and legal moves. Pass `None` to use `suggested_config()`. For raw MJAI files, pass the actual platform and length configuration.
 - `RoundAudit::settlement` holds the `SettlementAudit` with `CalculatedSettlement` (including `deltas`, `points_after`, `riichi_sticks_after: RiichiSticks`, and `continuation`) independently recomputed from end-of-round hands and actions. It checks source-reported han/fu, recognizable yaku, exhaustive-draw tenpai, and per-seat point deltas. When a subsequent round exists, it also verifies the next round's starting `points`, `riichi_sticks`, `round_wind`, `kyoku`, and `honba`. `ReplayAudit::game_end` (`GameEndAudit`) likewise verifies reported final raw points and placement scores against the computed `GameResult`.
 - `SettlementAudit::differences` records confirmed discrepancies, while `unavailable` records items that cannot be verified due to hidden hands, missing ura indicators, or omitted point deltas. `audit_strict` returns an error on any confirmed discrepancy or legality warning. `SettlementAudit::is_verified()` identifies rounds whose settlements were completely verified.
