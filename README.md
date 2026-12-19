@@ -181,6 +181,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 The current MSRV is **Rust 1.88** (Edition 2021).
 
+## Contributing
+
+See the [contribution guide](CONTRIBUTING.md) for branch names, commit messages, and local checks.
+The [changelog](CHANGELOG.md) lists release highlights and migration notes.
+
 ## License
 
 Dual-licensed under either of:
