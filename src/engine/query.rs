@@ -12,10 +12,16 @@ pub fn try_next_step(state: &GameState) -> Option<NextStep> {
         }),
         RoundPlay::Playing { phase: Phase::Action(action), .. } => {
             let mut pending = SeatMap::filled(state.config.mode, false);
-            pending[action.window.seat] = true;
+            *pending.get_mut(action.window.seat)? = true;
             Some(NextStep::Choose { window_id: action.window.window_id, pending })
         }
         RoundPlay::Playing { phase: Phase::Response(response), .. } => {
+            if response.window.slots.mode() != state.config.mode
+                || response.window.facts.mode() != state.config.mode
+                || !state.config.mode.contains_seat(response.source.seat())
+            {
+                return None;
+            }
             let pending = SeatMap::from_fn(state.config.mode, |seat| {
                 matches!(response.window.slots[seat], ResponseSlot::Pending { .. })
             });
@@ -25,10 +31,8 @@ pub fn try_next_step(state: &GameState) -> Option<NextStep> {
     }
 }
 
-/// Returns the next external decision required from a stable state after initialization or [`super::Engine::submit`].
-pub fn next_step(state: &GameState) -> NextStep {
-    try_next_step(state).expect("automatic engine phases must advance before querying next_step")
-}
+/// Alias for [`try_next_step`]. Automatic phases have no external decision.
+pub use try_next_step as next_step;
 
 pub fn options(state: &GameState, window_id: WindowId, seat: Seat) -> Option<ChoiceOptions<'_>> {
     let view = state.round_view()?;
@@ -107,7 +111,7 @@ impl VisibleTiles {
 fn visible_set(round: &RoundView<'_>, observer: Seat) -> VisibleTiles {
     let mut seen = VisibleTiles::new();
     for &seat in round.mode().seats() {
-        let p = round.player(seat);
+        let p = &round.players[seat];
         seen.player((seat == observer).then_some(&p.hand), &p.melds, &p.discards, &p.kita);
     }
     for index in 0..usize::from(round.revealed_indicator_count) {
@@ -201,6 +205,7 @@ mod tests {
     #[test]
     fn options_use_window_and_seat_and_stop_after_lock() {
         let mut game = playing();
+        assert_eq!(next_step(&game), None);
         assert_eq!(try_next_step(&game), None);
         let id = WindowId::new(17);
         let mut window = ResponseWindow {
@@ -219,7 +224,7 @@ mod tests {
             window,
         }));
         assert_eq!(
-            next_step(&game),
+            next_step(&game).unwrap(),
             NextStep::Choose { window_id: id, pending: SeatMap::new_four([false, false, true, false]) }
         );
         assert_eq!(options(&game, id, Seat::SOUTH), None);
@@ -289,6 +294,34 @@ mod tests {
         assert!(west.contains(&added));
         assert!(!west.contains(&drawn));
         assert!(visible_tiles(&game, Seat::SOUTH).unwrap().contains(&drawn));
+    }
+
+    #[test]
+    fn malformed_round_and_inactive_seats_return_none() {
+        use crate::algorithm::AgariMethod;
+        use crate::engine::{action_window, agari_context, response_window};
+
+        let mut game = playing_sanma();
+        let view = game.round_view().unwrap();
+        let turn = ActionTurn::AfterCall { forbidden: vec![] };
+        let id = WindowId::new(9);
+        assert!(view.player(Seat::NORTH).is_none());
+        assert!(action_window(&view, id, Seat::NORTH, &turn).is_none());
+        assert!(agari_context(&view, Seat::NORTH, AgariMethod::Ron).is_none());
+        let source = ResponseSource::Kita {
+            seat: Seat::NORTH, tile: tile(TileType::NORTH, 0),
+            drawn_tile: tile(TileType::PIN_1, 0), rinshan: false,
+        };
+        assert!(response_window(&view, id, &source).is_none());
+        assert!(source.agari_method(&view, Seat::EAST).is_none());
+        set_phase(&mut game, Phase::Action(ActionPhase {
+            turn,
+            window: ActionWindow { window_id: id, seat: Seat::NORTH, options: vec![] },
+        }));
+        assert_eq!(next_step(&game), None);
+        let GameStage::InRound(round) = &mut game.stage else { unreachable!() };
+        round.kyoku = 0;
+        assert!(game.round_view().is_none());
     }
 
     #[test]

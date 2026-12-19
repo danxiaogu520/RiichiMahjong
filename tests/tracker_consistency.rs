@@ -165,7 +165,7 @@ fn every_observer_agrees_at_each_decision() {
                         assert_eq!(tracker.points(), view.points);
                         assert_eq!(tracker.riichi_sticks(), view.riichi_sticks);
                         let p = &round.players[seat];
-                        let actual = view.player(seat);
+                        let actual = view.player(seat).unwrap();
                         assert_eq!(p.furiten, actual.furiten);
                         assert_eq!(p.riichi, actual.riichi);
                         assert_eq!(p.discards, actual.discards);

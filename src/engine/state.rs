@@ -297,12 +297,16 @@ impl GameState {
         let GameStage::InRound(round) = &self.stage else { return None };
         let RoundPlay::Playing { wall, players, revealed_indicator_count, phase } = &round.play
         else { return None };
+        let mode = self.config.mode;
+        if players.mode() != mode || self.points.mode() != mode || wall.mode() != mode {
+            return None;
+        }
         Some(RoundView {
             config: &self.config,
             points: &self.points,
             riichi_sticks: self.riichi_sticks,
             round_wind: round.round_wind,
-            dealer: round.dealer(self.config.mode),
+            dealer: round.dealer(mode)?,
             wall,
             players,
             revealed_indicator_count: *revealed_indicator_count,
@@ -439,13 +443,14 @@ pub struct RoundState {
 }
 
 impl RoundState {
-    pub fn dealer(&self, mode: GameMode) -> Seat {
-        Seat::from_index_in(usize::from(self.kyoku.checked_sub(1).expect("kyoku >= 1")), mode)
-            .expect("round kyoku within game mode")
+    /// Returns None if the round number falls outside the mode's seat range.
+    pub fn dealer(&self, mode: GameMode) -> Option<Seat> {
+        Seat::from_index_in(usize::from(self.kyoku.checked_sub(1)?), mode)
     }
 
-    pub fn seat_wind(&self, seat: Seat, mode: GameMode) -> TileType {
-        seat.seat_wind_in(self.dealer(mode), mode)
+    pub fn seat_wind(&self, seat: Seat, mode: GameMode) -> Option<TileType> {
+        let dealer = self.dealer(mode)?;
+        mode.contains_seat(seat).then(|| seat.seat_wind_in(dealer, mode))
     }
 }
 
@@ -482,8 +487,9 @@ impl RoundView<'_> {
         self.config.mode
     }
 
-    pub fn player(&self, seat: Seat) -> &PlayerState {
-        &self.players[seat]
+    pub fn player(&self, seat: Seat) -> Option<&PlayerState> {
+        if !self.mode().contains_seat(seat) { return None; }
+        self.players.get(seat)
     }
 
     /// Total number of declared kans across the table (excluding 3-player kita).
@@ -499,7 +505,7 @@ impl RoundView<'_> {
     pub(crate) fn deals_initial_fourteen(&self, seat: Seat, rinshan: bool) -> bool {
         self.config.agari.dealer_opening.deals_fourteen()
             && seat == self.dealer && !rinshan && self.opening_uninterrupted()
-            && self.player(seat).discards.as_slice().is_empty()
+            && self.player(seat).is_some_and(|p| p.discards.as_slice().is_empty())
     }
 }
 
@@ -651,9 +657,12 @@ impl ResponseSource {
     }
 
     pub fn offered_tile(&self, round: &RoundView<'_>) -> Option<Tile> {
+        if !round.mode().contains_seat(self.seat()) {
+            return None;
+        }
         match *self {
             Self::Discard { seat, discard_index, .. } => {
-                round.player(seat).discards.as_slice().get(discard_index).map(|d| d.tile)
+                round.players.get(seat)?.discards.as_slice().get(discard_index).map(|d| d.tile)
             }
             Self::Kan { proposal, .. } => Some(proposal.offered_tile()),
             Self::Kita { tile, .. } => Some(tile),
@@ -917,14 +926,19 @@ mod tests {
             let mut game = GameState::new(config).unwrap();
             assert_eq!(game.points, SeatMap::filled(mode, 31_000));
             assert_eq!(game.riichi_sticks, RiichiSticks::ZERO);
-            assert_eq!(next_step(&game), NextStep::AwaitWall { window_id: WindowId::new(1) });
+            assert_eq!(next_step(&game).unwrap(), NextStep::AwaitWall { window_id: WindowId::new(1) });
             assert_eq!(game.allocate_window_id(), WindowId::new(2));
             let GameStage::InRound(mut round) = game.stage else { unreachable!() };
+            for invalid in [0, mode.seat_count() + 1] {
+                round.kyoku = invalid;
+                assert_eq!(round.dealer(mode), None);
+                assert_eq!(round.seat_wind(Seat::EAST, mode), None);
+            }
             for (i, &seat) in mode.seats().iter().enumerate() {
                 round.kyoku = i as u8 + 1;
-                assert_eq!(round.dealer(mode), seat);
-                assert_eq!(round.seat_wind(seat, mode), TileType::EAST);
-                assert_eq!(round.seat_wind(seat.next_in(mode), mode), TileType::SOUTH);
+                assert_eq!(round.dealer(mode), Some(seat));
+                assert_eq!(round.seat_wind(seat, mode), Some(TileType::EAST));
+                assert_eq!(round.seat_wind(seat.next_in(mode), mode), Some(TileType::SOUTH));
             }
         }
     }

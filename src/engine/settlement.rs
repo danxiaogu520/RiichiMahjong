@@ -21,11 +21,11 @@ use super::{agari_context, is_tenpai};
 pub(super) fn exhaustive_reason(view: &RoundView<'_>) -> EndReason {
     let mode = view.mode();
     let tenpai = SeatMap::from_fn(mode, |seat| {
-        let player = view.player(seat);
+        let player = &view.players[seat];
         is_tenpai(mode, &player.hand, &player.melds, &player.kita, view.config.play.tenpai_tiles)
     });
     let nagashi_mangan = SeatMap::from_fn(mode, |seat| {
-        view.config.settlement.nagashi_mangan && is_nagashi(&view.player(seat).discards)
+        view.config.settlement.nagashi_mangan && is_nagashi(&view.players[seat].discards)
     });
     EndReason::ExhaustiveDraw { tenpai, nagashi_mangan }
 }
@@ -113,8 +113,8 @@ pub(super) fn agari_details(
     let mut winners = Vec::with_capacity(methods.len());
     let mut ura_indicators = Vec::new();
     for &(seat, method) in methods {
-        let player = view.player(seat);
-        let context = agari_context(view, seat, method);
+        let player = &view.players[seat];
+        let context = agari_context(view, seat, method).expect("active winner");
         let info = agari_info(
             &player.hand,
             &player.melds,
@@ -702,22 +702,22 @@ fn revealed_hands(view: &RoundView<'_>, reason: &EndReason) -> SeatMap<Option<Ha
     let mut hands = SeatMap::from_fn(mode, |_| None);
     match reason {
         EndReason::Tsumo { winner } => {
-            hands[*winner] = Some(view.player(*winner).hand.clone());
+            hands[*winner] = Some(view.players[*winner].hand.clone());
         }
         EndReason::Ron { winners, .. } => {
             for &seat in winners {
-                hands[seat] = Some(view.player(seat).hand.clone());
+                hands[seat] = Some(view.players[seat].hand.clone());
             }
         }
         EndReason::ExhaustiveDraw { tenpai, .. } => {
             for &seat in mode.seats() {
                 if tenpai[seat] {
-                    hands[seat] = Some(view.player(seat).hand.clone());
+                    hands[seat] = Some(view.players[seat].hand.clone());
                 }
             }
         }
         EndReason::AbortiveDraw(AbortReason::KyuushuKyuuhai { seat }) => {
-            let mut hand = view.player(*seat).hand.clone();
+            let mut hand = view.players[*seat].hand.clone();
             if let Phase::Action(ActionPhase {
                 turn: ActionTurn::AfterDraw { drawn_tile, .. },
                 ..
@@ -729,12 +729,12 @@ fn revealed_hands(view: &RoundView<'_>, reason: &EndReason) -> SeatMap<Option<Ha
         }
         EndReason::AbortiveDraw(AbortReason::FourRiichi) => {
             for &seat in mode.seats() {
-                hands[seat] = Some(view.player(seat).hand.clone());
+                hands[seat] = Some(view.players[seat].hand.clone());
             }
         }
         EndReason::AbortiveDraw(AbortReason::TripleRon { claimants }) => {
             for &seat in claimants {
-                hands[seat] = Some(view.player(seat).hand.clone());
+                hands[seat] = Some(view.players[seat].hand.clone());
             }
         }
         EndReason::AbortiveDraw(AbortReason::FourWindDiscards | AbortReason::FourKans) => {}
@@ -757,7 +757,7 @@ pub(super) fn settle(
         config: &state.config,
         dealer: view.dealer,
         honba: round.honba,
-        riichi: SeatMap::from_fn(mode, |seat| view.player(seat).riichi.is_active()),
+        riichi: SeatMap::from_fn(mode, |seat| view.players[seat].riichi.is_active()),
     };
     settle_payments(&mut ledger, reason, agari.as_mut(), &table);
     let position = (round.round_wind, round.kyoku, round.honba);

@@ -206,11 +206,12 @@ fn held_draw(phase: &Phase) -> Option<(Seat, Tile)> {
 
 /// Projects an engine state to a single seat's observation without leaking hidden information.
 /// Cross-round previous settlement summaries are populated from the record or runner cache.
-pub fn project_state(state: &GameState, observer: Seat) -> SeatObservation {
-    assert!(
-        state.config.mode.contains_seat(observer),
-        "observer seat is not active in this game mode"
-    );
+/// Returns an error for an inactive observer or invalid snapshot fields.
+pub fn project_state(state: &GameState, observer: Seat) -> Result<SeatObservation, RecordError> {
+    if !state.config.mode.contains_seat(observer) {
+        return Err(RecordError::invalid(None, "observer seat is not active in this game mode"));
+    }
+    state.validate_snapshot_fields().map_err(|e| RecordError::invalid(None, e.to_string()))?;
     let mut last_settlement = None;
     let stage = match &state.stage {
         GameStage::Finished(game) => SeatStage::Finished(game.clone()),
@@ -222,7 +223,7 @@ pub fn project_state(state: &GameState, observer: Seat) -> SeatObservation {
                 let draw = held_draw(phase);
                 let own = &players[observer];
                 let mut hand = own.hand.clone();
-                let drawn_tile = draw.filter(|(seat, _)| *seat == observer).and_then(|(seat, tile)| {
+                let drawn_tile = if let Some((seat, tile)) = draw.filter(|(seat, _)| *seat == observer) {
                     let opening = state.round_view().is_some_and(|view| view.deals_initial_fourteen(seat, false))
                         && match phase {
                             Phase::Action(action) => matches!(action.turn, ActionTurn::AfterDraw { rinshan: false, .. }),
@@ -231,12 +232,14 @@ pub fn project_state(state: &GameState, observer: Seat) -> SeatObservation {
                             _ => false,
                         };
                     if opening {
-                        hand.insert(tile).expect("opening tile is held separately");
+                        hand.insert(tile).map_err(|e| RecordError::invalid(None, e.to_string()))?;
                         None
                     } else {
                         Some(tile)
                     }
-                });
+                } else {
+                    None
+                };
                 let (public_phase, decision) = visible_phase(phase, observer);
                 if let Phase::End { reason, result } = phase {
                     last_settlement = Some(SeatRoundEnd { reason: reason.clone(), result: result.clone() });
@@ -266,10 +269,10 @@ pub fn project_state(state: &GameState, observer: Seat) -> SeatObservation {
             }
         },
     };
-    SeatObservation {
+    Ok(SeatObservation {
         observer, config: state.config.clone(), points: state.points,
         riichi_sticks: state.riichi_sticks, stage, last_settlement,
-    }
+    })
 }
 
 /// Dedicated player-facing change enum so every new [`GameChange`] variant forces a projection privacy review.
@@ -317,7 +320,15 @@ pub enum SeatVisibleChange {
     GameEnded { result: GameResult },
 }
 
+/// Returns an empty batch if a round starts without a hand for the observer.
+/// For batches without a round start, callers must check the observer against the game mode.
 pub fn project_changes(changes: &[GameChange], observer: Seat) -> Vec<SeatVisibleChange> {
+    // Reject the entire batch rather than emitting events without its opening hand.
+    if changes.iter().any(|change| matches!(change,
+        GameChange::RoundStarted { initial_hands, .. } if initial_hands.get(observer).is_none()
+    )) {
+        return Vec::new();
+    }
     use SeatVisibleChange as V;
     changes.iter().filter_map(|change| Some(match change {
         GameChange::RoundStarted {
@@ -394,10 +405,7 @@ impl GameRecord {
     /// Replays a record to reconstruct the current snapshot along with the most recent settled round summary.
     pub fn seat_observation(&self, observer: Seat) -> Result<SeatObservation, RecordError> {
         let replay = self.verify_replay()?;
-        if !self.config.mode.contains_seat(observer) {
-            return Err(RecordError::invalid(None, "observer seat is not active in this game mode"));
-        }
-        let mut observation = project_state(replay.engine.state(), observer);
+        let mut observation = project_state(replay.engine.state(), observer)?;
         observation.last_settlement = self.events.iter().rev().find_map(|event| {
             let GameEvent::MessageProcessed { changes, .. } = event else { return None };
             changes.iter().rev().find_map(|c| match c {
@@ -422,13 +430,13 @@ mod tests {
     fn private_locks_do_not_change_another_seats_snapshot_or_cursor() {
         let (mut record, mut engine) = opened(rules());
         use crate::engine::{EventTracker, TrackedResponse};
-        let west_before = project_state(engine.state(), Seat::WEST);
+        let west_before = project_state(engine.state(), Seat::WEST).unwrap();
         let west_history = record.seat_history(Seat::WEST).unwrap();
         let south_before = record.seat_history(Seat::SOUTH).unwrap();
         let choice = pon(&engine);
         let step = answer(&mut record, &mut engine, Seat::SOUTH, choice.to_owned());
         assert_eq!(step.status, SubmitStatus::Locked);
-        assert_eq!(project_state(engine.state(), Seat::WEST), west_before);
+        assert_eq!(project_state(engine.state(), Seat::WEST).unwrap(), west_before);
         assert_eq!(record.seat_history(Seat::WEST).unwrap(), west_history);
         let south_after = record.seat_history(Seat::SOUTH).unwrap();
         assert_eq!(south_after.len(), south_before.len() + 1);
@@ -510,6 +518,13 @@ mod tests {
 
         // 抢拔北窗口（南家听北无役不能荣和？等一下：南家纯手牌 234p567p234s567s4z 没有立直且北为客风，若无役则直接成立拔北！）
         // 核对投影：北家在三麻中非法，东/南/西均可投影且东家公开区已有拔北。
+        assert!(project_state(engine.state(), Seat::NORTH).is_err());
+        let opening = record.events.iter().find_map(|event| match event {
+            GameEvent::MessageProcessed { changes, .. } => Some(changes),
+            _ => None,
+        }).unwrap();
+        assert!(!project_changes(opening, Seat::EAST).is_empty());
+        assert!(project_changes(opening, Seat::NORTH).is_empty());
         assert!(record.seat_history(Seat::NORTH).is_err());
         assert!(record.seat_observation(Seat::NORTH).is_err());
         let south_obs = record.seat_observation(Seat::SOUTH).unwrap();
@@ -538,7 +553,7 @@ mod tests {
         let (record, engine) = opened(rules());
         let index = crate::record::RoundIndex::build(&record).unwrap();
         check(index.get(0).unwrap(), None);
-        let SeatStage::Playing(round) = project_state(engine.state(), Seat::EAST).stage else { unreachable!() };
+        let SeatStage::Playing(round) = project_state(engine.state(), Seat::EAST).unwrap().stage else { unreachable!() };
         check(round.as_ref(), None);
         check(&SeatStage::AwaitWall { round_wind: TileType::EAST, kyoku: 1, honba: 0 }, Some("await_wall"));
         let updates = record.seat_history(Seat::EAST).unwrap();

@@ -12,6 +12,17 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Changed
 
+- Breaking change. `engine::next_step` now returns the same `Option<NextStep>`
+  as `try_next_step`. `Engine::next` still returns `NextStep`.
+- `resolve_window` returns `None` for pending or mode-incompatible windows.
+  A completed window without a claim returns `Some(WindowResolution::None)`.
+- `RoundState::dealer`, `RoundState::seat_wind`, `RoundView::player`,
+  `ResponseSource::agari_method`, `agari_context` and `action_window` now
+  return `Option` so callers can handle invalid round numbers or inactive seats.
+- `record::project_state` returns `Result<SeatObservation, RecordError>`.
+  `project_changes` returns an empty batch if a round starts without a hand
+  for the observer.
+
 - The engine and tracker share action and response generation. The tracker
   now maintains visible tile counts incrementally.
 
