@@ -1,0 +1,36 @@
+name: Bug report
+description: Report unexpected behavior in riichi-mahjong.
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Crate version or commit
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment and rules
+      description: Include the Rust version, OS, enabled features, player count, rule preset, and custom rules where relevant.
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include a minimal Rust example, hand, or replay excerpt. Remove player identifiers and private data.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: For a rules discrepancy, include the applicable rule or a reference.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the result or error output.
+    validations:
+      required: true
