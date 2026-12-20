@@ -171,14 +171,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let parsed = import::parse(&bytes)?;
     let audit = parsed.audit(None)?;
     println!(
-        "platform={:?}, rounds={}, warnings={}",
+        "platform={:?}, rounds={}, verification={:?}, unchecked decisions={}",
         parsed.source,
         audit.rounds.len(),
-        audit.warnings().count(),
+        audit.verification_status(),
+        audit.legality_gaps().count(),
     );
     Ok(())
 }
 ```
+
+Use `audit_strict` to reject confirmed discrepancies while accepting missing evidence.
+Use `audit_verified` to require [full replay verification](src/record/README.md#full-verification-requirements)
+of match boundaries, event order, decisions, round settlements and final results.
+Full verification requires visible opening hands and draws, including hands of players who never act.
+For a partial replay, inspect `audit.timeline.unavailable` and `audit.legality_gaps()`.
+An engine record can supply both final points and placement scores through its exact `GameResult`.
 
 ## Module Overview
 

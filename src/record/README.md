@@ -23,6 +23,30 @@ A `TileFace` can carry a known physical copy. Missing copy numbers remain unknow
 
 ## Audit and persistence
 
-`audit(None)` uses the stored rules. Pass `Some(config)` to override them, especially when `inferred_rules` is true. `audit_strict` reports confirmed discrepancies. Missing point deltas can leave calculated results unverified. The audit API works without `import`.
+`audit(None)` uses the stored rules. Pass `Some(config)` to override them, especially when `inferred_rules` is true. All conclusions apply to the selected rules. The audit API works without `import`.
+
+`audit` returns a report if the tracker can replay the events. Inspect `ReplayAudit::verification_status()` to distinguish three outcomes.
+
+| Status | Meaning | `audit_strict` | `audit_verified` |
+| --- | --- | --- | --- |
+| `Invalid` | A timeline conflict, legality warning or confirmed result discrepancy, even if other checks lack evidence | Error | `VerificationError::Audit` |
+| `Inconclusive` | No confirmed discrepancy, but evidence is incomplete | Success | `VerificationError::Inconclusive` containing the report |
+| `Verified` | All five checks below pass under the selected configuration | Success | Success |
+
+An event stream that cannot be replayed causes an error before a report is available. `is_strictly_legal()` means `!has_discrepancies()`. Only `Verified` makes `is_fully_verified()` true.
+
+### Full verification requirements
+
+1. **Match boundaries and opening hands.** The match starts at East 1 with East dealing, the configured starting points for every player, zero honba and no riichi sticks. Each round needs a `RoundEnded` marker and the match needs a final `GameEnded`. Every player needs 13 known starting tiles, including players who never act. The dealer can start with 14 when the opening draw is included. Missing hands, hidden slots and hidden draws leave gaps. An incorrect nonzero hand size is a conflict.
+2. **Event order.** `audit.timeline` checks turns, riichi sequencing, settlement boundaries and orphan settlements. Consecutive ron claims may share one settlement. A win followed by a draw settlement is a conflict. Kan dora must follow the configured `KanDora` timing, including delayed reveals, consecutive declarations and rinshan wins. A robbed kan adds no indicator. An unexpected reveal appears in `timeline.differences`. A missing reveal appears in `timeline.unavailable`, even if scoring is unchanged.
+3. **Decisions.** `warnings()` lists failed checks. `legality_gaps()` identifies unchecked decisions by zero-based round and event index, seat and action. The tracker checks discards, riichi, chi, pon, kan, kita, tsumo, ron and eligibility for recorded response submissions. Reported furiten changes are checked against the observed play, including passed winning opportunities. Open calls must match the offered discard and added kan must match the original pon.
+4. **Round results.** The audit recalculates each settlement and checks the next round's starting balances and position. It compares winning tiles with the draw or offer, winner payments with the transfer ledger, and draw reasons and declarers with the event and game state. It checks explicit seat and round wind names. Known aliases for the same draw reason are equivalent. Missing point deltas appear in `settlement.unavailable`. Optional fields such as a separate winning tile may be absent when play establishes them.
+5. **Final results.** Every player slot must identify the correct seat. Final raw points and placement scores must agree for every seat. An exact `Record::result` matching the recalculated result covers both categories, including rational scores. Any player-level points and score strings are also checked. Each seat counts once per category.
+
+Tile comparisons use face, red status and any supplied copy number. The audit reconciles linked observations on a working copy and reserves explicitly identified tiles, including ura indicators. Local tracker handles do not establish the original physical order. The stored record is unchanged.
+
+`GameEndAudit::is_verified()` accepts one complete category of final results if the other is entirely absent. Full replay verification requires both. Compare `points_checked` and `scores_checked` with the player count to identify an omitted category.
+
+Verification covers recorded play under the chosen rules. It cannot authenticate the original rules, wall order, unrecorded passes or private command history.
 
 Use Serde JSON for a `Record`. The [engine log](../engine_log/README.md) owns receipt order, rejected submissions, window IDs, versioned JSONL, deterministic verification and recovery. A timeline alone cannot restore pending commands.

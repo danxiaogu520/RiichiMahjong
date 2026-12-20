@@ -2,15 +2,84 @@
 //! [`crate::engine::EventTracker`] to verify tile conservation, turn flow, legal choices,
 //! and round/game settlements.
 
-use super::Event;
-use crate::core::{Action, Response, Seat, SeatMap};
-use crate::engine::EventTracker;
-use crate::rules::GameConfig;
+use super::{Event, TileFace, TimelineAudit};
+use crate::core::{Action, Meld, Response, Seat, SeatMap, Tile};
+use crate::engine::{EventTracker, TrackedResponse, TrackedTurn};
+use crate::rules::{AkaDora, GameConfig};
 
 use super::game_end_audit::{audit_game_end, GameEndAudit};
 use super::settlement_audit::{audit_settlement, SettlementAudit};
 use super::Record;
 use super::RecordError;
+
+impl TileFace {
+    pub(super) fn matches_tile(self, tile: Tile, aka: AkaDora) -> bool {
+        self.kind == tile.tile_type()
+            && self.red == aka.is_aka(tile)
+            && self.copy.is_none_or(|c| c == tile.copy_index())
+    }
+}
+
+// Match known copies first so a face-only observation cannot consume a required copy.
+fn same_tiles<const N: usize>(mut faces: [TileFace; N], tiles: [Tile; N], aka: AkaDora) -> bool {
+    faces.sort_by_key(|face| face.copy.is_none());
+    let mut available = tiles.map(Some);
+    faces.into_iter().all(|face| {
+        if let Some(slot) = available
+            .iter_mut()
+            .find(|slot| slot.is_some_and(|t| face.matches_tile(t, aka)))
+        {
+            *slot = None;
+            true
+        } else {
+            false
+        }
+    })
+}
+
+/// Outcome under the selected rules. Confirmed discrepancies take precedence over gaps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerificationStatus {
+    Invalid,
+    Inconclusive,
+    Verified,
+}
+
+/// A failed strict audit or a clean audit with insufficient evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerificationError {
+    Audit(RecordError),
+    Inconclusive(Box<ReplayAudit>),
+}
+
+impl std::fmt::Display for VerificationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Audit(error) => error.fmt(f),
+            Self::Inconclusive(_) => {
+                f.write_str("insufficient evidence for full replay verification")
+            }
+        }
+    }
+}
+
+impl std::error::Error for VerificationError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Audit(error) => Some(error),
+            Self::Inconclusive(_) => None,
+        }
+    }
+}
+
+/// A recorded decision whose legal options could not be checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegalityGap {
+    pub round_index: usize,
+    pub event_index: usize,
+    pub seat: Seat,
+    pub action: &'static str,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegalityWarning {
@@ -28,11 +97,13 @@ pub struct RoundAudit {
     pub riichi_checked: usize,
     pub tenpai_at_end: SeatMap<Option<bool>>,
     pub legality_warnings: Vec<LegalityWarning>,
+    pub legality_gaps: Vec<LegalityGap>,
     pub settlement: SettlementAudit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplayAudit {
+    pub timeline: TimelineAudit,
     pub config: GameConfig,
     pub rounds: Vec<RoundAudit>,
     pub game_end: GameEndAudit,
@@ -47,11 +118,48 @@ impl ReplayAudit {
         self.rounds.iter().flat_map(|r| r.legality_warnings.iter())
     }
 
-    pub fn is_strictly_legal(&self) -> bool {
-        self.game_end.differences.is_empty()
-            && self.rounds.iter().all(|round| {
-                round.legality_warnings.is_empty() && round.settlement.differences.is_empty()
+    pub fn legality_gaps(&self) -> impl Iterator<Item = &LegalityGap> {
+        self.rounds.iter().flat_map(|r| &r.legality_gaps)
+    }
+
+    /// Includes timeline conflicts, legality warnings and confirmed result mismatches.
+    pub fn has_discrepancies(&self) -> bool {
+        !self.timeline.differences.is_empty()
+            || !self.game_end.differences.is_empty()
+            || self.rounds.iter().any(|round| {
+                !round.legality_warnings.is_empty() || !round.settlement.differences.is_empty()
             })
+    }
+
+    /// Compatibility predicate for strict audit. Missing evidence is allowed.
+    pub fn is_strictly_legal(&self) -> bool {
+        !self.has_discrepancies()
+    }
+
+    pub fn verification_status(&self) -> VerificationStatus {
+        let seats = self.config.mode.player_count();
+        if self.has_discrepancies() {
+            VerificationStatus::Invalid
+        } else if !self.timeline.unavailable.is_empty()
+            || self.rounds.is_empty()
+            || self
+                .rounds
+                .iter()
+                .any(|r| !r.legality_gaps.is_empty() || !r.settlement.is_verified())
+            || !self.game_end.is_verified()
+            || self.game_end.points_checked != seats
+            || self.game_end.scores_checked != seats
+        {
+            VerificationStatus::Inconclusive
+        } else {
+            VerificationStatus::Verified
+        }
+    }
+
+    /// Requires a complete timeline, checked decisions, verified settlements and both final
+    /// points and placement scores for every seat under the audit configuration.
+    pub fn is_fully_verified(&self) -> bool {
+        self.verification_status() == VerificationStatus::Verified
     }
 }
 
@@ -68,7 +176,14 @@ impl Record {
             None => EventTracker::new(config.clone()),
         }
         .map_err(|e| RecordError::invalid(e.to_string()))?;
-        let rounds = self.rounds();
+        let mut rounds = self.rounds();
+        let observations: Vec<_> = rounds
+            .iter()
+            .map(|round| super::evidence::observations(round, self.source, &config))
+            .collect();
+        for (round, events) in rounds.iter_mut().zip(&observations) {
+            round.events = events;
+        }
         if rounds.iter().map(|r| r.events.len()).sum::<usize>()
             + usize::from(matches!(self.events.last(), Some(Event::GameEnded)))
             != self.events.len()
@@ -82,7 +197,8 @@ impl Record {
             let mut calls_checked = 0usize;
             let mut riichi_checked = 0usize;
             let mut warnings = Vec::new();
-            let mut pending_reach_actor: Option<Seat> = None;
+            let mut gaps = Vec::new();
+            let mut pending_riichi = None;
             let mut settlement = SettlementAudit::incomplete();
 
             for (event_index, event) in round.events.iter().enumerate() {
@@ -97,26 +213,107 @@ impl Record {
                         event_index,
                     );
                 }
+                let gap = |seat, action| LegalityGap {
+                    round_index,
+                    event_index,
+                    seat,
+                    action,
+                };
                 match event {
+                    Event::FuritenChanged { seat, furiten } if mode.contains_seat(*seat) => {
+                        let next = round.events[event_index + 1..].iter().find(|event| {
+                            !matches!(
+                                event,
+                                Event::FuritenChanged { .. }
+                                    | Event::Dora { .. }
+                                    | Event::RiichiEstablished { .. }
+                                    | Event::ResponseSubmitted { .. }
+                            )
+                        });
+                        match tracker.check_observed_furiten(*seat, *furiten, next) {
+                            Some(true) => {}
+                            Some(false) => warnings.push(LegalityWarning {
+                                round_index,
+                                event_index,
+                                detail: format!("inconsistent furiten state for {seat:?}"),
+                            }),
+                            None => gaps.push(gap(*seat, "furiten change")),
+                        }
+                        // Replay the actual play independently of private state assertions.
+                        continue;
+                    }
+                    Event::ResponseSubmitted { seat } if settlement.event_index.is_none() => {
+                        match tracker.response_status(*seat) {
+                            TrackedResponse::Pending(_) => {}
+                            TrackedResponse::Unknown => {
+                                gaps.push(gap(*seat, "response submission"))
+                            }
+                            _ => warnings.push(LegalityWarning {
+                                round_index,
+                                event_index,
+                                detail: format!("response by {seat:?} outside an eligible window"),
+                            }),
+                        }
+                    }
                     Event::RiichiDeclared { seat: actor } => {
-                        let seat = *actor;
-                        pending_reach_actor = Some(seat);
+                        if !matches!(tracker.round().map(|r| &r.turn),
+                            Some(TrackedTurn::AfterDraw { seat, .. } | TrackedTurn::AfterCall { seat, .. }) if actor == seat)
+                        {
+                            warnings.push(LegalityWarning {
+                                round_index,
+                                event_index,
+                                detail: format!("riichi declaration outside {actor:?}'s turn"),
+                            });
+                        }
+                        if let Some(previous) =
+                            pending_riichi.replace(gap(*actor, "riichi declaration"))
+                        {
+                            gaps.push(previous);
+                        }
                     }
                     Event::Discard {
                         seat: actor,
                         tile: pai,
-                        ..
+                        tsumogiri,
                     } => {
                         let seat = *actor;
-                        let is_riichi = pending_reach_actor.take() == Some(seat);
+                        let is_riichi = match pending_riichi.take() {
+                            Some(declaration) if declaration.seat == seat => true,
+                            unmatched => {
+                                gaps.extend(unmatched);
+                                false
+                            }
+                        };
                         if let Some(options) = tracker.legal_actions(seat) {
-                            let kind = pai.kind;
+                            let matches_discard = |t: Tile| {
+                                if !pai.matches_tile(t, aka) {
+                                    return false;
+                                }
+                                let state = tracker.round().expect("legal actions require a round");
+                                match &state.turn {
+                                    TrackedTurn::AfterDraw {
+                                        drawn_tile,
+                                        rinshan,
+                                        ..
+                                    } => match tsumogiri {
+                                        Some(true) => Some(t) == *drawn_tile,
+                                        Some(false)
+                                            if !tracker
+                                                .deals_initial_fourteen(state, seat, *rinshan) =>
+                                        {
+                                            Some(t) != *drawn_tile
+                                        }
+                                        _ => true,
+                                    },
+                                    _ => *tsumogiri != Some(true),
+                                }
+                            };
                             discards_checked += 1;
                             if is_riichi {
                                 riichi_checked += 1;
-                                let legal = options.iter().any(
-                                    |a| matches!(a, Action::Riichi(t) if t.tile_type() == kind),
-                                );
+                                let legal = options
+                                    .iter()
+                                    .any(|a| matches!(a, Action::Riichi(t) if matches_discard(*t)));
                                 if !legal {
                                     warnings.push(LegalityWarning {
                                             round_index,
@@ -128,7 +325,7 @@ impl Record {
                                 }
                             } else {
                                 let legal = options.iter().any(
-                                    |a| matches!(a, Action::Discard(t) if t.tile_type() == kind),
+                                    |a| matches!(a, Action::Discard(t) if matches_discard(*t)),
                                 );
                                 if !legal {
                                     warnings.push(LegalityWarning {
@@ -140,88 +337,64 @@ impl Record {
                                     });
                                 }
                             }
+                        } else {
+                            gaps.push(gap(
+                                seat,
+                                if is_riichi {
+                                    "riichi discard"
+                                } else {
+                                    "discard"
+                                },
+                            ));
                         }
                     }
                     Event::Chi {
-                        seat: actor,
-                        consumed,
-                        ..
+                        seat, from, called, ..
+                    }
+                    | Event::Pon {
+                        seat, from, called, ..
+                    }
+                    | Event::OpenKan {
+                        seat, from, called, ..
                     } => {
-                        let seat = *actor;
-                        if let Some(options) = tracker.response_options(seat) {
+                        let action = match event {
+                            Event::Chi { .. } => "chi",
+                            Event::Pon { .. } => "pon",
+                            _ => "daiminkan",
+                        };
+                        let offered = matches!(tracker.round().map(|r| &r.turn),
+                            Some(TrackedTurn::OfferedDiscard { seat: src, tile, .. })
+                            if src == from && called.matches_tile(*tile, aka));
+                        if !offered {
+                            warnings.push(LegalityWarning {
+                                round_index,
+                                event_index,
+                                detail: format!(
+                                    "{action} called tile or source differs from offered discard"
+                                ),
+                            });
+                        }
+                        if let Some(options) = tracker.response_options(*seat) {
                             calls_checked += 1;
-                            {
-                                let [a, b] = consumed.map(|t| t.kind);
-                                let mut want = [a, b];
-                                want.sort_unstable();
-                                let legal = options.iter().any(|r| match r {
-                                    Response::Chi { tiles } => {
-                                        let mut got = tiles.map(|t| t.tile_type());
-                                        got.sort_unstable();
-                                        got == want
-                                    }
-                                    _ => false,
+                            let legal = options.iter().any(|r| match (event, r) {
+                                (Event::Chi { consumed, .. }, Response::Chi { tiles })
+                                | (Event::Pon { consumed, .. }, Response::Pon { tiles }) => {
+                                    same_tiles(*consumed, *tiles, aka)
+                                }
+                                (Event::OpenKan { consumed, .. }, Response::Minkan { tiles }) => {
+                                    same_tiles(*consumed, *tiles, aka)
+                                }
+                                _ => false,
+                            });
+                            if !legal {
+                                warnings.push(LegalityWarning {
+                                    round_index,
+                                    event_index,
+                                    detail: format!("{action} by {seat:?} not in legal responses"),
                                 });
-                                if !legal {
-                                    warnings.push(LegalityWarning {
-                                        round_index,
-                                        event_index,
-                                        detail: format!(
-                                            "chi {consumed:?} by {seat:?} not in legal responses"
-                                        ),
-                                    });
-                                }
                             }
-                        }
-                    }
-                    Event::Pon {
-                        seat: actor,
-                        consumed,
-                        ..
-                    } => {
-                        let seat = *actor;
-                        if let Some(options) = tracker.response_options(seat) {
-                            calls_checked += 1;
-                            {
-                                let kind = consumed[0].kind;
-                                let legal = options.iter().any(|r| {
-                                        matches!(r, Response::Pon { tiles } if tiles[0].tile_type() == kind)
-                                    });
-                                if !legal {
-                                    warnings.push(LegalityWarning {
-                                        round_index,
-                                        event_index,
-                                        detail: format!(
-                                            "pon {consumed:?} by {seat:?} not in legal responses"
-                                        ),
-                                    });
-                                }
-                            }
-                        }
-                    }
-                    Event::OpenKan {
-                        seat: actor,
-                        consumed,
-                        ..
-                    } => {
-                        let seat = *actor;
-                        if let Some(options) = tracker.response_options(seat) {
-                            calls_checked += 1;
-                            {
-                                let kind = consumed[0].kind;
-                                let legal = options.iter().any(|r| {
-                                        matches!(r, Response::Minkan { tiles } if tiles[0].tile_type() == kind)
-                                    });
-                                if !legal {
-                                    warnings.push(LegalityWarning {
-                                            round_index,
-                                            event_index,
-                                            detail: format!(
-                                                "daiminkan {consumed:?} by {seat:?} not in legal responses"
-                                            ),
-                                        });
-                                }
-                            }
+                        } else {
+                            gaps.push(gap(*seat, action));
                         }
                     }
                     Event::ConcealedKan {
@@ -232,7 +405,11 @@ impl Record {
                         if let Some(options) = tracker.legal_actions(seat) {
                             let kind = consumed[0].kind;
                             calls_checked += 1;
-                            if !options.contains(&Action::Ankan(kind)) {
+                            // An ankan necessarily consumes all four physical copies.
+                            let tiles = [0, 1, 2, 3].map(|id| kind.with_copy(id).unwrap());
+                            if !options.contains(&Action::Ankan(kind))
+                                || !same_tiles(*consumed, tiles, aka)
+                            {
                                 warnings.push(LegalityWarning {
                                     round_index,
                                     event_index,
@@ -241,20 +418,31 @@ impl Record {
                                     ),
                                 });
                             }
+                        } else {
+                            gaps.push(gap(seat, "ankan"));
                         }
                     }
                     Event::AddedKan {
                         seat: actor,
                         tile: pai,
-                        ..
+                        consumed,
                     } => {
                         let seat = *actor;
                         if let Some(options) = tracker.legal_actions(seat) {
-                            let kind = pai.kind;
                             calls_checked += 1;
+                            let state = tracker.round().expect("legal actions require a round");
+                            let melds = state.players[seat].melds.as_slice();
                             let legal = options.iter().any(|a| {
-                                    matches!(a, Action::Kakan { tile, .. } if tile.tile_type() == kind)
-                                });
+                                let Action::Kakan { tile, meld_index } = a else {
+                                    return false;
+                                };
+                                let Some(Meld::Pon { tiles, called, .. }) = melds.get(*meld_index)
+                                else {
+                                    return false;
+                                };
+                                pai.matches_tile(*tile, aka)
+                                    && same_tiles(*consumed, [*called, tiles[0], tiles[1]], aka)
+                            });
                             if !legal {
                                 warnings.push(LegalityWarning {
                                     round_index,
@@ -264,19 +452,26 @@ impl Record {
                                     ),
                                 });
                             }
+                        } else {
+                            gaps.push(gap(seat, "kakan"));
                         }
                     }
-                    Event::Kita { seat: actor, .. } => {
+                    Event::Kita { seat: actor, tile } => {
                         let seat = *actor;
                         if let Some(options) = tracker.legal_actions(seat) {
                             calls_checked += 1;
-                            if !options.iter().any(|a| matches!(a, Action::Kita(_))) {
+                            if !options
+                                .iter()
+                                .any(|a| matches!(a, Action::Kita(t) if tile.matches_tile(*t,aka)))
+                            {
                                 warnings.push(LegalityWarning {
                                     round_index,
                                     event_index,
                                     detail: format!("kita by {seat:?} not in legal actions"),
                                 });
                             }
+                        } else {
+                            gaps.push(gap(seat, "kita"));
                         }
                     }
                     Event::Win {
@@ -296,6 +491,8 @@ impl Record {
                                         ),
                                     });
                                 }
+                            } else {
+                                gaps.push(gap(seat, "tsumo"));
                             }
                         } else if let Some(options) = tracker.response_options(seat) {
                             if !options.contains(&Response::Ron) {
@@ -305,6 +502,8 @@ impl Record {
                                     detail: format!("ron by {seat:?} not in legal responses"),
                                 });
                             }
+                        } else {
+                            gaps.push(gap(seat, "ron"));
                         }
                     }
                     _ => {}
@@ -315,6 +514,7 @@ impl Record {
                 })?;
             }
 
+            gaps.extend(pending_riichi);
             let tenpai_at_end = SeatMap::from_fn(mode, |seat| tracker.is_tenpai(seat));
             round_audits.push(RoundAudit {
                 round_index,
@@ -324,6 +524,7 @@ impl Record {
                 riichi_checked,
                 tenpai_at_end,
                 legality_warnings: warnings,
+                legality_gaps: gaps,
                 settlement,
             });
         }
@@ -334,14 +535,16 @@ impl Record {
             .map(|settlement| &settlement.continuation);
         let game_end = audit_game_end(self, continuation);
         Ok(ReplayAudit {
+            timeline: TimelineAudit::check(self, &rounds, &config),
             config,
             rounds: round_audits,
             game_end,
         })
     }
 
-    /// Strict audit that returns an error on any illegal move or definitive round/game settlement mismatch;
-    /// unverifiable fields due to missing source data remain listed in `unavailable`.
+    /// Rejects timeline conflicts, legality warnings and confirmed result mismatches.
+    /// Missing evidence is allowed. See [`ReplayAudit::legality_gaps`] and the
+    /// settlement and game-end reports, or require [`Self::audit_verified`].
     pub fn audit_strict(&self, config: Option<GameConfig>) -> Result<ReplayAudit, RecordError> {
         let audit = self.audit(config)?;
         for round in &audit.rounds {
@@ -364,9 +567,27 @@ impl Record {
                 )));
             }
         }
+        if let Some(detail) = audit.timeline.differences.first() {
+            return Err(RecordError::invalid(detail.clone()));
+        }
         if let Some(detail) = audit.game_end.differences.first() {
             return Err(RecordError::invalid(format!("game end: {detail}")));
         }
         Ok(audit)
+    }
+
+    /// Requires full verification. Inconclusive errors retain the audit for diagnostics.
+    pub fn audit_verified(
+        &self,
+        config: Option<GameConfig>,
+    ) -> Result<ReplayAudit, VerificationError> {
+        let audit = self
+            .audit_strict(config)
+            .map_err(VerificationError::Audit)?;
+        if audit.is_fully_verified() {
+            Ok(audit)
+        } else {
+            Err(VerificationError::Inconclusive(Box::new(audit)))
+        }
     }
 }

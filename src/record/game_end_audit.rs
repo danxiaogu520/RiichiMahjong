@@ -25,10 +25,22 @@ pub(super) fn audit_game_end(
     continuation: Option<&RoundContinuation>,
 ) -> GameEndAudit {
     let mut audit = GameEndAudit::default();
-    if !replay
-        .players
-        .values()
-        .any(|p| p.final_points.is_some() || p.final_score.is_some())
+    if let Some(recorded) = &replay.result {
+        match continuation {
+            Some(RoundContinuation::Finished(calculated)) if recorded == calculated.as_ref() => {}
+            Some(_) => audit
+                .differences
+                .push("recorded game result differs from calculated result".into()),
+            None => audit
+                .unavailable
+                .push("cannot check recorded game result".into()),
+        }
+    }
+    if replay.result.is_none()
+        && !replay
+            .players
+            .values()
+            .any(|p| p.final_points.is_some() || p.final_score.is_some())
     {
         audit
             .unavailable
@@ -54,10 +66,24 @@ pub(super) fn audit_game_end(
         return audit;
     }
 
+    let exact = replay.result.as_ref() == Some(result.as_ref());
     for (seat, player) in replay.players.iter() {
-        let index = seat.index();
-        if let Some(recorded) = player.final_points {
+        // The exact result was compared above. Count each seat once, and
+        // still check every redundant representation supplied by the source.
+        if exact {
             audit.points_checked += 1;
+            audit.scores_checked += 1;
+        } else {
+            audit.points_checked += usize::from(player.final_points.is_some());
+            audit.scores_checked += usize::from(player.final_score.is_some());
+        }
+        let index = seat.index();
+        if player.seat != seat {
+            audit
+                .differences
+                .push(format!("incorrect player identity at seat {index}"));
+        }
+        if let Some(recorded) = player.final_points {
             let calculated = result.points[seat];
             if recorded != calculated {
                 audit.differences.push(format!(
@@ -66,7 +92,6 @@ pub(super) fn audit_game_end(
             }
         }
         if let Some(recorded) = &player.final_score {
-            audit.scores_checked += 1;
             let calculated = result.rankings[seat].score;
             if !matches_score(recorded, calculated) {
                 audit.differences.push(format!(
