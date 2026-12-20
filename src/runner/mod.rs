@@ -1,4 +1,4 @@
-//! Asynchronous Tokio game runner with durable record persistence and per-seat update streams.
+//! Asynchronous Tokio game runner with durable engine log persistence and per-seat update streams.
 //!
 //! Each accepted submission is durably persisted upon receipt, executed synchronously through
 //! [`crate::engine::Engine`], and committed upon completion. Higher layers handle network
@@ -11,7 +11,7 @@ mod store;
 mod types;
 
 pub use store::{
-    CommittedRecord, MemoryRecordStore, MemoryRecordWriter, RecordStore, RecordWriter,
+    CommittedLog, MemoryLogStore, MemoryLogWriter, LogStore, LogWriter,
     StoreError, StorePosition,
 };
 pub use types::{
@@ -36,11 +36,11 @@ pub struct Runner {
 }
 
 impl Runner {
-    pub async fn start<S: RecordStore>(game_config: GameConfig, store: S) -> Result<Self, RunnerError> {
+    pub async fn start<S: LogStore>(game_config: GameConfig, store: S) -> Result<Self, RunnerError> {
         Self::start_with_config(game_config, store, RunnerConfig::default()).await
     }
 
-    pub async fn start_with_config<S: RecordStore>(
+    pub async fn start_with_config<S: LogStore>(
         game_config: GameConfig, store: S, config: RunnerConfig,
     ) -> Result<Self, RunnerError> {
         config.validate()?;
@@ -49,11 +49,11 @@ impl Runner {
         Ok(Self::spawn(runtime, actor, config))
     }
 
-    pub async fn recover<S: RecordStore>(store: S) -> Result<Self, RunnerError> {
+    pub async fn recover<S: LogStore>(store: S) -> Result<Self, RunnerError> {
         Self::recover_with_config(store, RunnerConfig::default()).await
     }
 
-    pub async fn recover_with_config<S: RecordStore>(
+    pub async fn recover_with_config<S: LogStore>(
         store: S, config: RunnerConfig,
     ) -> Result<Self, RunnerError> {
         config.validate()?;
@@ -62,7 +62,7 @@ impl Runner {
         Ok(Self::spawn(runtime, actor, config))
     }
 
-    fn spawn<W: RecordWriter>(
+    fn spawn<W: LogWriter>(
         runtime: tokio::runtime::Handle, actor: Actor<W>, config: RunnerConfig,
     ) -> Self {
         let (tx, rx) = mpsc::channel(config.command_capacity);

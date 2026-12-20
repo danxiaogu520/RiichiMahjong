@@ -1,4 +1,4 @@
-#[cfg(feature = "mjai")]
+#[cfg(feature = "record")]
 use super::TileType;
 use super::{Tile, TrackerError};
 use crate::core::TileSet;
@@ -8,7 +8,7 @@ use crate::rules::AkaDora;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TileCopyPool {
     tile_set: TileSet,
-    #[cfg(feature = "mjai")]
+    #[cfg(feature = "record")]
     aka: AkaDora,
     // A copy stays visible for the rest of the round, even when it moves
     // from a hand to a discard and then to a meld. Hidden tiles never enter this set.
@@ -19,7 +19,7 @@ impl TileCopyPool {
     pub(super) fn new(tile_set: TileSet, _aka: AkaDora) -> Self {
         Self {
             tile_set,
-            #[cfg(feature = "mjai")]
+            #[cfg(feature = "record")]
             aka: _aka,
             visible: VisibleTiles::new(),
         }
@@ -33,7 +33,23 @@ impl TileCopyPool {
         Ok(())
     }
 
-    #[cfg(feature = "mjai")]
+    #[cfg(feature = "record")]
+    pub(super) fn resolve(&mut self, face: &crate::record::TileFace) -> Result<Tile, TrackerError> {
+        let Some(copy) = face.copy else {
+            return self.allocate(face.kind, face.red);
+        };
+        let tile = face
+            .kind
+            .with_copy(copy)
+            .ok_or_else(|| TrackerError::InvalidTile(format!("{face:?}")))?;
+        if self.visible.contains(tile) || self.aka.is_aka(tile) != face.red {
+            return Err(TrackerError::InvalidTile(format!("{face:?}")));
+        }
+        self.mark_physical(tile)?;
+        Ok(tile)
+    }
+
+    #[cfg(feature = "record")]
     pub(super) fn allocate(&mut self, kind: TileType, is_red: bool) -> Result<Tile, TrackerError> {
         let sample = kind.with_copy(0).expect("copy 0");
         if !self.tile_set.contains_tile(sample) {

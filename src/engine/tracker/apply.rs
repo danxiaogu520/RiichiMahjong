@@ -1,4 +1,4 @@
-//! Shared state transitions for native, seat-projected and MJAI input.
+//! Shared state transitions for native, seat-projected and observed input.
 use super::*;
 use crate::core::{Discard, Meld, MeldRef, TileSet};
 use crate::engine::legality::forbidden_after_call;
@@ -47,7 +47,7 @@ impl TrackedRound {
 
 impl EventTracker {
     // Adapters may reserve several physical copies before a later validation fails.
-    // A rejected event must not reveal those copies or exhaust the MJAI allocator.
+    // A rejected event must not reveal those copies or exhaust the tile allocator.
     pub(super) fn track_event(
         &mut self,
         apply: impl FnOnce(&mut Self) -> Result<(), TrackerError>,
@@ -120,6 +120,7 @@ impl EventTracker {
             }
         }
         let players = hands.map(|(hand, concealed_count)| TrackedPlayer {
+            partial:Vec::new(),
             hand,
             concealed_count,
             melds: Melds::default(),
@@ -139,11 +140,13 @@ impl EventTracker {
             honba,
             dealer,
             players,
+            settlement_started:false, missing_payment:false,
             dora_indicators: vec![initial_dora_indicator],
             live_remaining,
             rinshan_remaining: mode.rinshan_count(),
             turn,
             opening_uninterrupted: true,
+            submitted: SeatMap::filled(mode,false),
             locks: SeatMap::from_fn(mode, |_| None),
             pending_draw: None,
             pending_riichi_declaration: None,
@@ -200,6 +203,7 @@ impl EventTracker {
         if clear_on_draw {
             player.furiten.temporary = false;
         }
+        round.submitted=SeatMap::filled(round.players.mode(),false);
         round.locks = SeatMap::from_fn(round.players.mode(), |_| None);
         round.turn = TrackedTurn::AfterDraw {
             seat,
@@ -305,6 +309,7 @@ impl EventTracker {
             player.furiten.temporary = false;
         }
         recompute_discard_furiten(player, policy, tile_set);
+        round.submitted=SeatMap::filled(round.players.mode(),false);
         round.locks = SeatMap::from_fn(round.players.mode(), |_| None);
         round.turn = TrackedTurn::OfferedDiscard {
             seat,
@@ -620,6 +625,7 @@ impl EventTracker {
                     for &tile in hand.tiles() {
                         self.tile_pool.mark_physical(tile)?;
                     }
+                    round.players[seat].partial.clear();
                     round.players[seat].hand = Some(hand.clone());
                 }
             }

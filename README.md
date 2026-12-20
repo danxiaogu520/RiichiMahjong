@@ -6,19 +6,19 @@
 [![License](https://img.shields.io/crates/l/riichi-mahjong.svg)](#license)
 [![MSRV](https://img.shields.io/badge/MSRV-1.88-blue.svg)](#minimum-supported-rust-version)
 
-A comprehensive, batteries-included **4-player and 3-player (sanma) Riichi Mahjong** library in Rust — covering fast shanten & scoring algorithms, 18 validated rule presets, a deterministic game engine, event-sourced match archives with anti-cheat seat projection, native multi-platform replay parsers & auditing, a Tokio game runner, and a Mortal AI adapter.
+A comprehensive, batteries-included **4-player and 3-player (sanma) Riichi Mahjong** library in Rust — covering fast shanten & scoring algorithms, 18 validated rule presets, a deterministic game engine, event-sourced match archives with anti-cheat seat projection, native multi-platform replay parsers & auditing, a Tokio game runner, and synchronous local bots using seat-filtered views.
 
 ## Highlights
 
-- **Unified 4-player & 3-player (Sanma) support** across every layer (`core`, `rules`, `algorithm`, `engine`, `record`, `replay`), including 108-tile walls, kita (North dora) declarations, and robbing kita.
+- **Unified 4-player & 3-player (Sanma) support** across every layer (`core`, `rules`, `algorithm`, `engine`, `record`, `import`), including 108-tile walls, kita (North dora) declarations, and robbing kita.
 - **18 built-in rule presets** with full structural validation:
   - *4-player (15)*: Mahjong Soul, Tenhou, Riichi City, M-League, JPML Official, NPM, Saikouisen, Saikouisen Classic, Mu-League, Mu-Cup, RMU A / B / M, WRC, EMA.
   - *3-player (3)*: Mahjong Soul, Tenhou, Riichi City.
 - **Fast hand-efficiency & scoring (`algorithm`)**: compile-time precomputed shanten lookup table (~248 KB, no runtime init cost), wait decomposition, ukeire & improvement masks, `DrawAnalysis` / `DiscardAnalysis`, full yaku/yakuman/dora/fu calculation, and MPSZ notation parsing (`"123m055p789s1122z"`).
 - **Deterministic state machine (`engine`)**: pure synchronous `Engine` with caller-provided `Wall`s (including 2-char tile-sequence import/export via `Wall::from_tile_sequence`), exact integer settlement & rational final ranking, plus wall-less `EventTracker` for clients, AI agents, and replay auditing.
-- **Event-sourced archives & privacy-safe projections (`record`)**: JSON/JSONL codecs with truncated-tail recovery, canonical SHA-256 semantic fingerprints, and single-seat `SeatObservation` / `SeatVisibleChange` projections.
-- **Native multi-platform replay parsers & settlement auditing (`replay`)**: auto-detects and parses Tenhou (`.mjlog` XML / `tenhou.net/6` JSON / gzip), Mahjong Soul (native Protobuf / decoded JSON / gzip), Riichi City (native JSON / gzip), and MJAI JSONL, with legality and settlement verification.
-- **Async Tokio runner & Mortal AI adapter (`runner`, `mortal`)**: durable actor-based match runner with fenced storage traits, seat update streams, and direct MJAI JSONL bridging to official Mortal processes or custom async backends.
+- **Game timelines, engine logs & seat projections (`record`)**: JSON/JSONL codecs with truncated-tail recovery, canonical SHA-256 semantic fingerprints, and single-seat `SeatObservation` / `SeatVisibleChange` projections.
+- **Native multi-platform replay parsers & settlement auditing (`import`)**: auto-detects and parses Tenhou (`.mjlog` XML / `tenhou.net/6` JSON / gzip), Mahjong Soul (native Protobuf / decoded JSON / gzip), Riichi City (native JSON / gzip), and MJAI JSONL, with legality and settlement verification.
+- **Seat-based play** uses the same `PlayerView` for native games and observed logs. Local bots are synchronous. The optional Tokio runner handles persistence and live seat subscriptions.
 - **WASM-friendly core**: with `default-features = false` (or default features), the library uses pure Rust with zero async runtime or OS process dependencies.
 
 ## Installation
@@ -36,7 +36,7 @@ Or pick only the features you need:
 # Minimal core only (`core`, `rules`, `algorithm`, `engine` — depends only on `serde`)
 riichi-mahjong = { version = "0.1", default-features = false }
 
-# Enable everything (replay parsers, Tokio runner, Mortal AI adapter)
+# Enable everything (replay parsers, Tokio runner, local bots)
 riichi-mahjong = { version = "0.1", features = ["full"] }
 ```
 
@@ -45,12 +45,10 @@ riichi-mahjong = { version = "0.1", features = ["full"] }
 | Feature | Default | Modules & Capabilities | Extra Dependencies |
 |---|---|---|---|
 | *(core)* | Always | `core`, `rules`, `algorithm`, `engine` | `serde` |
-| `record` | Yes | `record` (JSON/JSONL archives, SHA-256 fingerprints, seat projection) | `serde_json`, `sha2` |
-| `mjai` | Yes | `mjai` (MJAI JSONL events, gzip decoding, `EventTracker::apply_mjai_event`) | `serde_json`, `flate2` |
-| `replay` | No | `replay` (Tenhou / Mahjong Soul / Riichi City / MJAI parsers & auditing) | `record`, `mjai`, `prost`, `quick-xml` |
-| `runner` | No | `runner` (Tokio actor driver, `RecordStore` / `RecordWriter`, seat streams) | `record`, `tokio` (`rt`, `sync`) |
-| `mortal` | No | `mortal` (Mortal AI subprocess client, `MortalBackend`, `MortalSeat`, review helper) | `runner`, `mjai`, `tokio` (`process`, `io-util`, `time`) |
-| `full` | No | All optional features (`record`, `mjai`, `replay`, `runner`, `mortal`) | All |
+| `record` | Yes | `record` (game timelines, audits, engine logs and seat projections) | `serde_json`, `sha2` |
+| `import` | No | `import` (Tenhou / Mahjong Soul / Riichi City / MJAI parsers) | `record`, `flate2`, `prost`, `quick-xml` |
+| `runner` | No | `runner` (Tokio actor driver, `LogStore` / `LogWriter`, seat streams) | `record`, `tokio` (`rt`, `sync`) |
+| `full` | No | All optional features (`record`, `import`, `runner`) | All |
 
 ## Quick Start
 
@@ -146,19 +144,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-### Multi-Platform Replay Parsing & Auditing (`replay` feature)
+### Review and local decisions
+
+Applications own model inference, remote services and decision submission. Pass only a `PlayerView` to the decision maker. The full record can contain private hands and future events.
 
 ```rust,no_run
-use riichi_mahjong::replay;
+use riichi_mahjong::{bot::EfficiencyBot, core::Seat, import};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let record = import::parse(&std::fs::read("game.mjlog")?)?;
+    let view = record.view_at(2, Seat::EAST)?;
+    println!("{:?}", EfficiencyBot.choose(&view));
+    Ok(())
+}
+```
+
+Use `engine.view_for(seat)` for a live game or `tracker.view_for(seat)` after a batch of visible updates. For continuous playback, feed observations to one tracker instead of seeking from the beginning each time. See [record](src/record/README.md) and [import](src/import/README.md).
+
+### Multi-Platform Replay Parsing & Auditing (`import` feature)
+
+```rust,no_run
+use riichi_mahjong::import;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bytes = std::fs::read("match.mjlog")?; // Tenhou XML/JSON, Majsoul Protobuf/JSON, Riichi City JSON, or MJAI
-    let parsed = replay::parse_auto(&bytes)?;
+    let parsed = import::parse(&bytes)?;
     let audit = parsed.audit(None)?;
     println!(
         "platform={:?}, rounds={}, warnings={}",
-        parsed.platform,
-        parsed.rounds.len(),
+        parsed.source,
+        audit.rounds.len(),
         audit.warnings().count(),
     );
     Ok(())
@@ -171,11 +186,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - [`rules`](https://docs.rs/riichi-mahjong/latest/riichi_mahjong/rules/): Full `GameConfig`, 18 rule presets, and rule-consistency validation.
 - [`algorithm`](https://docs.rs/riichi-mahjong/latest/riichi_mahjong/algorithm/): Shanten, waits, ukeire, improvements, hand decomposition, yaku, dora, fu, and base-point evaluation.
 - [`engine`](https://docs.rs/riichi-mahjong/latest/riichi_mahjong/engine/): Deterministic `Engine`, legality/window resolution, integer settlement & ranking, and wall-less `EventTracker`.
-- [`record`](https://docs.rs/riichi-mahjong/latest/riichi_mahjong/record/) *(feature `record`)*: `GameRecord`, `ArchivedRecord`, JSON/JSONL codecs with tail recovery, SHA-256 semantic fingerprints, and seat projections.
-- [`mjai`](https://docs.rs/riichi-mahjong/latest/riichi_mahjong/mjai/) *(feature `mjai`)*: MJAI JSONL events, Mortal metadata extensions, tile name conversion, and seat masking.
-- [`replay`](https://docs.rs/riichi-mahjong/latest/riichi_mahjong/replay/) *(feature `replay`)*: Native Tenhou, Mahjong Soul, Riichi City, and MJAI parsers, unified `Replay` model, and legality/settlement auditing.
-- [`runner`](https://docs.rs/riichi-mahjong/latest/riichi_mahjong/runner/) *(feature `runner`)*: Tokio actor driver with fenced persistence traits (`RecordStore` / `RecordWriter`) and live seat update streams.
-- [`mortal`](https://docs.rs/riichi-mahjong/latest/riichi_mahjong/mortal/) *(feature `mortal`)*: Mortal subprocess client, `MortalBackend` trait, `MortalSeat` live adapter, and replay review helpers.
+- [`record`](src/record/README.md) holds one `Record` timeline for all sources, seat filtering, playback and audits.
+- [`engine_log`](src/engine_log/README.md) stores engine commands and results in `EngineLog`. Use `log.to_record()?` for playback and `log.verify_replay()?` for deterministic recovery. Both modules use the default `record` feature.
+- [`import`](https://docs.rs/riichi-mahjong/latest/riichi_mahjong/import/) *(feature `import`)*: Native Tenhou, Mahjong Soul, Riichi City, and MJAI parsers that write typed observations directly into records.
+- [`runner`](https://docs.rs/riichi-mahjong/latest/riichi_mahjong/runner/) *(feature `runner`)*: Tokio actor driver with fenced persistence traits (`LogStore` / `LogWriter`) and live seat update streams.
+- [`bot`](src/bot/mod.rs) offers seeded random play, draw discards, and discard selection by shanten and theoretical ukeire.
 
 ## Minimum Supported Rust Version
 

@@ -35,7 +35,7 @@ repository-wide changes.
 | `revert` | Revert an earlier change |
 
 Scopes match the module names `core`, `rules`, `algorithm`, `engine`, `record`,
-`mjai`, `replay`, `runner`, and `mortal`.
+`import`, `runner`, and `bot`.
 
 ```text
 fix(engine): reject calls after the last discard
@@ -66,7 +66,7 @@ cargo clippy --locked --all-targets --no-default-features -- -D warnings
 ```
 
 For a feature-specific change, also test it in isolation, for example
-`cargo test --locked --no-default-features --features replay`. For rule changes,
+`cargo test --locked --no-default-features --features import`. For rule changes,
 cover three- and four-player behavior where applicable. For documentation or
 template changes, check links, examples, and YAML as appropriate. See the
 [CI workflow](.github/workflows/rust-tests.yml) for the complete checks.

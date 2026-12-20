@@ -1,3 +1,27 @@
+use riichi_mahjong::record::{Record, RecordSource, ReplaySettlement, RoundRecord};
+fn exported(round: &RoundRecord<'_>) -> Vec<Event> {
+    round.events.iter().map(Event::from).collect()
+}
+fn indicators(round: &RoundRecord<'_>) -> Vec<String> {
+    exported(round)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::StartKyoku { dora_marker, .. } | Event::Dora { dora_marker } => {
+                Some(dora_marker)
+            }
+            _ => None,
+        })
+        .collect()
+}
+fn ura(round: &RoundRecord<'_>) -> Vec<String> {
+    exported(round)
+        .into_iter()
+        .find_map(|e| match e {
+            Event::Hora { ura_markers, .. } => ura_markers,
+            _ => None,
+        })
+        .unwrap_or_default()
+}
 use std::io::Write;
 
 use flate2::write::GzEncoder;
@@ -5,10 +29,8 @@ use flate2::Compression;
 use prost::Message;
 
 use riichi_mahjong::core::{GameMode, Seat, TileType};
-use riichi_mahjong::mjai::Event;
-use riichi_mahjong::replay::{
-    majsoul, mjai as replay_mjai, parse_auto, riichi_city, tenhou, ReplayPlatform, ReplaySettlement,
-};
+use riichi_mahjong::import::mjai::Event;
+use riichi_mahjong::import::{majsoul, mjai as replay_mjai, parse, riichi_city, tenhou};
 use riichi_mahjong::rules::GameLength;
 
 fn gzip(data: &[u8]) -> Vec<u8> {
@@ -69,12 +91,12 @@ fn tenhou_xml_four_player_parses_all_melds_riichi_double_ron_and_ryukyoku() {
             r#"<UN n0="%E6%9D%B1%E5%AE%B6" n1="South" n2="West" n3="North" dan="16,17,18,19" rate="2000.0,2100.5,1900.0,2050.0" sx="M,F,M,F"/>"#,
             r#"<TAIKYOKU oya="0"/>"#,
             r#"<INIT seed="0,1,2,3,4,16" ten="250,250,250,230" oya="0" hai0="0,4,8,12,17,18,20,24,28,32,36,40,44" hai1="48,52,60,64,68,72,76,80,84,89,90,91,92" hai2="124,125,126,127,100,104,108,112,116,120,128,132,1" hai3="2,3,5,6,7,9,10,11,13,14,15,19,21"/>"#,
-            r#"<T57/><D57/>"#, // 东摸 6p 并摸切
-            r#"<N who="1" m="{m_chi}"/><E16/>"#, // 南吃 6p，手切 5mr
-            r#"<N who="2" m="{m_pon}"/><F100/>"#, // 西碰 5mr，打牌
+            r#"<T57/><D57/>"#,                               // 东摸 6p 并摸切
+            r#"<N who="1" m="{m_chi}"/><E16/>"#,             // 南吃 6p，手切 5mr
+            r#"<N who="2" m="{m_pon}"/><F100/>"#,            // 西碰 5mr，打牌
             r#"<N who="2" m="{m_kakan}"/><DORA hai="52"/>"#, // 西加杠 5m + 新宝牌 5pr
             r#"<V104/><N who="2" m="{m_ankan}"/><DORA hai="88"/>"#, // 西摸牌后暗杠白 + 新宝牌 5sr
-            r#"<F88/><N who="0" m="{m_minkan}"/>"#, // 西切 5sr，东大明杠
+            r#"<F88/><N who="0" m="{m_minkan}"/>"#,          // 西切 5sr，东大明杠
             r#"<T108/><REACH who="0" step="1"/><D108/><REACH who="0" ten="240,250,250,230" step="2"/>"#, // 东立直摸切
             r#"<AGARI ba="1,3" hai="0,4" machi="108" ten="30,3900,0" yaku="1,1,7,1,54,1" doraHai="16,52,88" doraHaiUra="0,4,8" who="1" fromWho="0" sc="240,-42,250,72,250,0,230,0"/>"#,
             r#"<AGARI ba="1,0" hai="100,104" machi="108" ten="40,2600,0" yaku="8,1,52,1" doraHai="16,52,88" who="3" fromWho="0" sc="198,-26,322,0,250,0,230,26"/>"#,
@@ -90,53 +112,63 @@ fn tenhou_xml_four_player_parses_all_melds_riichi_double_ron_and_ryukyoku() {
         m_minkan = m_minkan,
     );
 
-    // 明文与 gzip、parse_auto 全部一致。
+    // 明文与 gzip、parse 全部一致。
     let replay = tenhou::parse_xml(&xml).unwrap();
     let gz = gzip(xml.as_bytes());
     assert_eq!(tenhou::parse_xml_bytes(&gz).unwrap(), replay);
-    assert_eq!(parse_auto(&gz).unwrap(), replay);
+    assert_eq!(parse(&gz).unwrap(), replay);
 
-    assert_eq!(replay.platform, ReplayPlatform::TenhouXml);
-    assert_eq!(replay.mode, GameMode::FourPlayer);
-    assert_eq!(replay.length, Some(GameLength::Hanchan));
-    assert!(replay.red_fives);
-    assert_eq!(replay.game_id.as_deref(), Some("2026010100gm-00a9-0000-12345678"));
+    assert_eq!(replay.source, RecordSource::TenhouXml);
+    assert_eq!(replay.config.mode, GameMode::FourPlayer);
+    assert_eq!(replay.config.length, GameLength::Hanchan);
+    assert!(replay.config.agari.aka_dora.is_enabled());
+    assert_eq!(
+        replay.game_id.as_deref(),
+        Some("2026010100gm-00a9-0000-12345678")
+    );
     assert_eq!(replay.players[Seat::EAST].name, "東家");
     assert_eq!(replay.players[Seat::SOUTH].final_points, Some(30_700));
-    assert_eq!(replay.players[Seat::SOUTH].final_score.as_deref(), Some("40.7"));
-    assert_eq!(replay.rounds.len(), 2);
+    assert_eq!(
+        replay.players[Seat::SOUTH].final_score.as_deref(),
+        Some("40.7")
+    );
+    assert_eq!(replay.rounds().len(), 2);
 
     // 核对第 1 局事件与双响
-    let r0 = &replay.rounds[0];
+    let r0 = &replay.rounds()[0];
     assert_eq!(r0.round_wind, TileType::EAST);
     assert_eq!(r0.kyoku, 1);
     assert_eq!(r0.honba, 1);
     assert_eq!(r0.riichi_sticks.sticks(), 2);
-    assert_eq!(r0.dora_indicators, vec!["5mr", "5pr", "5sr"]);
-    assert_eq!(r0.ura_indicators, vec!["1m", "2m", "3m"]);
-    assert!(r0.events.contains(&Event::Dahai { actor: 0, pai: "6p".into(), tsumogiri: Some(true) }));
-    assert!(r0.events.contains(&Event::Chi {
+    assert_eq!(indicators(r0), vec!["5mr", "5pr", "5sr"]);
+    assert_eq!(ura(r0), vec!["1m", "2m", "3m"]);
+    assert!(exported(r0).contains(&Event::Dahai {
+        actor: 0,
+        pai: "6p".into(),
+        tsumogiri: Some(true)
+    }));
+    assert!(exported(r0).contains(&Event::Chi {
         actor: 1,
         target: 0,
         pai: "6p".into(),
         consumed: ["4p".into(), "5pr".into()],
     }));
-    assert!(r0.events.contains(&Event::Pon {
+    assert!(exported(r0).contains(&Event::Pon {
         actor: 2,
         target: 1,
         pai: "5mr".into(),
         consumed: ["5m".into(), "5m".into()],
     }));
-    assert!(r0.events.contains(&Event::Kakan {
+    assert!(exported(r0).contains(&Event::Kakan {
         actor: 2,
         pai: "5m".into(),
         consumed: ["5mr".into(), "5m".into(), "5m".into()],
     }));
-    assert!(r0.events.contains(&Event::Ankan {
+    assert!(exported(r0).contains(&Event::Ankan {
         actor: 2,
         consumed: ["P".into(), "P".into(), "P".into(), "P".into()],
     }));
-    assert!(r0.events.contains(&Event::Daiminkan {
+    assert!(exported(r0).contains(&Event::Daiminkan {
         actor: 0,
         target: 2,
         pai: "5sr".into(),
@@ -149,17 +181,23 @@ fn tenhou_xml_four_player_parses_all_melds_riichi_double_ron_and_ryukyoku() {
     assert_eq!(winners[0].seat, Seat::SOUTH);
     assert_eq!(winners[0].from, Seat::EAST);
     assert_eq!(winners[1].seat, Seat::NORTH);
-    assert_eq!(deltas.as_slice(), &[-6_800, 7_200, 0, 2_600]);
+    assert_eq!(deltas.unwrap().as_slice(), &[-6_800, 7_200, 0, 2_600]);
 
     // 核对第 2 局流局听牌
-    let r1 = &replay.rounds[1];
+    let r1 = &replay.rounds()[1];
     assert_eq!(r1.round_wind, TileType::SOUTH);
-    let ReplaySettlement::Draw { reason, tenpai, deltas, .. } = &r1.settlement else {
+    let ReplaySettlement::Draw {
+        reason,
+        tenpai,
+        deltas,
+        ..
+    } = &r1.settlement
+    else {
         panic!("expected Draw settlement");
     };
     assert_eq!(reason.as_deref(), Some("exhaustive_draw"));
     assert_eq!(tenpai.unwrap().as_slice(), &[true, false, true, false]);
-    assert_eq!(deltas.as_slice(), &[1_500, -1_500, 1_500, -1_500]);
+    assert_eq!(deltas.unwrap().as_slice(), &[1_500, -1_500, 1_500, -1_500]);
 }
 
 #[test]
@@ -181,9 +219,12 @@ fn tenhou_xml_three_player_parses_sanma_and_kita() {
     );
 
     let replay = tenhou::parse_xml(&xml).unwrap();
-    assert_eq!(replay.mode, GameMode::ThreePlayer);
+    assert_eq!(replay.config.mode, GameMode::ThreePlayer);
     assert_eq!(replay.players.len(), 3);
-    assert!(replay.rounds[0].events.contains(&Event::Kita { actor: 0, pai: "N".into() }));
+    assert!(exported(&replay.rounds()[0]).contains(&Event::Kita {
+        actor: 0,
+        pai: "N".into()
+    }));
     assert!(replay.seat_mjai_events(Seat::NORTH).is_err());
     assert!(replay.seat_mjai_events(Seat::WEST).is_ok());
 }
@@ -211,12 +252,12 @@ fn tenhou_json_four_player_and_url_prefix_and_sanma_kita() {
         ]]
     });
     let url = format!("https://tenhou.net/6/#json={json_4p}");
-    let replay = parse_auto(url.as_bytes()).unwrap();
-    assert_eq!(replay.platform, ReplayPlatform::TenhouJson);
-    assert_eq!(replay.mode, GameMode::FourPlayer);
-    assert_eq!(replay.length, Some(GameLength::Hanchan));
-    assert!(replay.red_fives);
-    let evs = &replay.rounds[0].events;
+    let replay = parse(url.as_bytes()).unwrap();
+    assert_eq!(replay.source, RecordSource::TenhouJson);
+    assert_eq!(replay.config.mode, GameMode::FourPlayer);
+    assert_eq!(replay.config.length, GameLength::Hanchan);
+    assert!(replay.config.agari.aka_dora.is_enabled());
+    let evs = &exported(&replay.rounds()[0]);
     assert!(evs.contains(&Event::Pon {
         actor: 1,
         target: 0,
@@ -229,8 +270,19 @@ fn tenhou_json_four_player_and_url_prefix_and_sanma_kita() {
         consumed: ["S".into(), "S".into(), "S".into()],
     }));
     assert!(evs.contains(&Event::Reach { actor: 0 }));
-    assert!(evs.contains(&Event::Dahai { actor: 0, pai: "5m".into(), tsumogiri: Some(true) }));
-    assert!(evs.iter().any(|e| matches!(e, Event::Hora { actor: 1, target: 0, .. })));
+    assert!(evs.contains(&Event::Dahai {
+        actor: 0,
+        pai: "5m".into(),
+        tsumogiri: Some(true)
+    }));
+    assert!(evs.iter().any(|e| matches!(
+        e,
+        Event::Hora {
+            actor: 1,
+            target: 0,
+            ..
+        }
+    )));
 
     // 三麻 tenhou.net/6（14 元素局 + f44 拔北）
     let json_3p = serde_json::json!({
@@ -248,9 +300,12 @@ fn tenhou_json_four_player_and_url_prefix_and_sanma_kita() {
         ]]
     });
     let r3 = tenhou::parse_json(&json_3p.to_string()).unwrap();
-    assert_eq!(r3.mode, GameMode::ThreePlayer);
-    assert!(r3.rounds[0].events.contains(&Event::Kita { actor: 0, pai: "N".into() }));
-    assert!(r3.rounds[0].events.contains(&Event::Dahai {
+    assert_eq!(r3.config.mode, GameMode::ThreePlayer);
+    assert!(exported(&r3.rounds()[0]).contains(&Event::Kita {
+        actor: 0,
+        pai: "N".into()
+    }));
+    assert!(exported(&r3.rounds()[0]).contains(&Event::Dahai {
         actor: 0,
         pai: "8p".into(),
         tsumogiri: Some(true),
@@ -479,7 +534,11 @@ struct TestRecordHule {
 }
 
 fn wrap(name: &str, msg: &impl Message) -> Vec<u8> {
-    TestWrapper { name: name.into(), data: msg.encode_to_vec() }.encode_to_vec()
+    TestWrapper {
+        name: name.into(),
+        data: msg.encode_to_vec(),
+    }
+    .encode_to_vec()
 }
 
 #[test]
@@ -494,17 +553,31 @@ fn majsoul_protobuf_v210715_v0_and_json_produce_consistent_events_for_4p_and_3p(
             ben: 1,
             scores: vec![25000, 25000, 25000, 25000],
             liqibang: 1,
-            tiles0: s(&["1m","2m","3m","4m","5m","6m","7m","8m","9m","1s","2s","3s","5p","0p"]),
-            tiles1: s(&["5p","5p","1p","2p","3p","4p","6p","7p","8p","9p","1z","2z","3z"]),
-            tiles2: s(&["1m","1m","2m","2m","3m","3m","4m","4m","5m","5m","6m","6m","7z"]),
-            tiles3: s(&["1s","1s","2s","2s","3s","3s","4s","4s","5s","5s","6s","6s","5z"]),
+            tiles0: s(&[
+                "1m", "2m", "3m", "4m", "5m", "6m", "7m", "8m", "9m", "1s", "2s", "3s", "5p", "0p",
+            ]),
+            tiles1: s(&[
+                "5p", "5p", "1p", "2p", "3p", "4p", "6p", "7p", "8p", "9p", "1z", "2z", "3z",
+            ]),
+            tiles2: s(&[
+                "1m", "1m", "2m", "2m", "3m", "3m", "4m", "4m", "5m", "5m", "6m", "6m", "7z",
+            ]),
+            tiles3: s(&[
+                "1s", "1s", "2s", "2s", "3s", "3s", "4s", "4s", "5s", "5s", "6s", "6s", "5z",
+            ]),
             paishan: "PAISHANHEX".into(),
             doras: s(&["0s"]),
         },
     );
     let r_dis0 = wrap(
         ".lq.RecordDiscardTile",
-        &TestDiscard { seat: 0, tile: "0p".into(), is_liqi: true, moqie: true, doras: vec![] },
+        &TestDiscard {
+            seat: 0,
+            tile: "0p".into(),
+            is_liqi: true,
+            moqie: true,
+            doras: vec![],
+        },
     );
     let r_pon1 = wrap(
         ".lq.RecordChiPengGang",
@@ -513,20 +586,39 @@ fn majsoul_protobuf_v210715_v0_and_json_produce_consistent_events_for_4p_and_3p(
             r#type: 1,
             tiles: s(&["5p", "5p", "0p"]),
             froms: vec![1, 1, 0],
-            liqi: Some(TestLiQi { seat: 0, failed: false }),
+            liqi: Some(TestLiQi {
+                seat: 0,
+                failed: false,
+            }),
         },
     );
     let r_dis1 = wrap(
         ".lq.RecordDiscardTile",
-        &TestDiscard { seat: 1, tile: "3z".into(), is_liqi: false, moqie: false, doras: vec![] },
+        &TestDiscard {
+            seat: 1,
+            tile: "3z".into(),
+            is_liqi: false,
+            moqie: false,
+            doras: vec![],
+        },
     );
     let r_deal1 = wrap(
         ".lq.RecordDealTile",
-        &TestDeal { seat: 1, tile: "5p".into(), liqi: None, doras: vec![] },
+        &TestDeal {
+            seat: 1,
+            tile: "5p".into(),
+            liqi: None,
+            doras: vec![],
+        },
     );
     let r_kakan1 = wrap(
         ".lq.RecordAnGangAddGang",
-        &TestAnGangAddGang { seat: 1, r#type: 2, tiles: "5p".into(), doras: s(&["0s", "7z"]) },
+        &TestAnGangAddGang {
+            seat: 1,
+            r#type: 2,
+            tiles: "5p".into(),
+            doras: s(&["0s", "7z"]),
+        },
     );
     let r_hule = wrap(
         ".lq.RecordHule",
@@ -537,7 +629,11 @@ fn majsoul_protobuf_v210715_v0_and_json_produce_consistent_events_for_4p_and_3p(
                 zimo: false,
                 li_doras: s(&["1z", "2z"]),
                 count: 4,
-                fans: vec![TestFan { name: "Riichi".into(), val: 1, id: 1 }],
+                fans: vec![TestFan {
+                    name: "Riichi".into(),
+                    val: 1,
+                    id: 1,
+                }],
                 fu: 30,
                 point_rong: 12000,
             }],
@@ -550,63 +646,115 @@ fn majsoul_protobuf_v210715_v0_and_json_produce_consistent_events_for_4p_and_3p(
     // v210715 格式（actions + type == 1，夹杂 type == 2 用户输入噪声）包在 ResGameRecord 中。
     let mut actions = Vec::new();
     for w in &wrappers {
-        actions.push(TestGameAction { r#type: 2, result: vec![] });
-        actions.push(TestGameAction { r#type: 1, result: w.clone() });
+        actions.push(TestGameAction {
+            r#type: 2,
+            result: vec![],
+        });
+        actions.push(TestGameAction {
+            r#type: 1,
+            result: w.clone(),
+        });
     }
-    let detail_v21 = TestDetailRecords { records: vec![], version: 210715, actions };
+    let detail_v21 = TestDetailRecords {
+        records: vec![],
+        version: 210715,
+        actions,
+    };
     let res = TestResGameRecord {
         head: Some(TestRecordGame {
             uuid: "260101-test-uuid".into(),
-            config: Some(TestGameConfig { mode: Some(TestGameMode { mode: 2 }) }),
+            config: Some(TestGameConfig {
+                mode: Some(TestGameMode { mode: 2 }),
+            }),
             accounts: vec![
-                TestAccount { account_id: 10, seat: 0, nickname: "一姬".into() },
-                TestAccount { account_id: 20, seat: 1, nickname: "二阶堂".into() },
-                TestAccount { account_id: 30, seat: 2, nickname: "三上".into() },
-                TestAccount { account_id: 40, seat: 3, nickname: "四宫".into() },
+                TestAccount {
+                    account_id: 10,
+                    seat: 0,
+                    nickname: "一姬".into(),
+                },
+                TestAccount {
+                    account_id: 20,
+                    seat: 1,
+                    nickname: "二阶堂".into(),
+                },
+                TestAccount {
+                    account_id: 30,
+                    seat: 2,
+                    nickname: "三上".into(),
+                },
+                TestAccount {
+                    account_id: 40,
+                    seat: 3,
+                    nickname: "四宫".into(),
+                },
             ],
             result: Some(TestEndResult {
-                players: vec![TestPlayerItem { seat: 0, total_point: 39325, part_point_1: 39300 }],
+                players: vec![TestPlayerItem {
+                    seat: 0,
+                    total_point: 39325,
+                    part_point_1: 39300,
+                }],
             }),
         }),
         data: wrap(".lq.GameDetailRecords", &detail_v21),
     };
     let res_bytes = res.encode_to_vec();
 
-    // 同时测裸 ResGameRecord、gzip 包装、parse_auto 以及 v0 `records` 裸 GameDetailRecords。
+    // 同时测裸 ResGameRecord、gzip 包装、parse 以及 v0 `records` 裸 GameDetailRecords。
     let replay = majsoul::parse_protobuf(&res_bytes).unwrap();
-    assert_eq!(parse_auto(&gzip(&res_bytes)).unwrap(), replay);
+    assert_eq!(parse(&gzip(&res_bytes)).unwrap(), replay);
 
-    let detail_v0 = TestDetailRecords { records: wrappers, version: 0, actions: vec![] };
+    let detail_v0 = TestDetailRecords {
+        records: wrappers,
+        version: 0,
+        actions: vec![],
+    };
     let replay_v0 = majsoul::parse_protobuf(&detail_v0.encode_to_vec()).unwrap();
-    assert_eq!(replay_v0.rounds, replay.rounds);
+    assert_eq!(replay_v0.rounds(), replay.rounds());
 
-    assert_eq!(replay.platform, ReplayPlatform::MajsoulProtobuf);
-    assert_eq!(replay.mode, GameMode::FourPlayer);
-    assert_eq!(replay.length, Some(GameLength::Hanchan));
+    assert_eq!(replay.source, RecordSource::MajsoulProtobuf);
+    assert_eq!(replay.config.mode, GameMode::FourPlayer);
+    assert_eq!(replay.config.length, GameLength::Hanchan);
     assert_eq!(replay.game_id.as_deref(), Some("260101-test-uuid"));
     assert_eq!(replay.players[Seat::EAST].name, "一姬");
     assert_eq!(replay.players[Seat::EAST].final_points, Some(39_300));
-    assert_eq!(replay.players[Seat::EAST].final_score.as_deref(), Some("39.325"));
-
-    let r0 = &replay.rounds[0];
-    assert_eq!(r0.initial_hands[Seat::EAST].len(), 13);
-    assert_eq!(r0.wall_hint.as_deref(), Some("PAISHANHEX"));
-    assert_eq!(r0.dora_indicators, vec!["5sr", "C"]);
-    assert_eq!(r0.ura_indicators, vec!["E", "S"]);
-    // 庄家第 14 张 `0p` 必须成为 StartKyoku 后的第一条 Tsumo
-    assert_eq!(r0.events[1], Event::Tsumo { actor: 0, pai: "5pr".into() });
-    assert_eq!(r0.events[2], Event::Reach { actor: 0 });
     assert_eq!(
-        r0.events[3],
-        Event::Dahai { actor: 0, pai: "5pr".into(), tsumogiri: Some(true) }
+        replay.players[Seat::EAST].final_score.as_deref(),
+        Some("39.325")
     );
-    assert_eq!(r0.events[4], Event::ReachAccepted { actor: 0 });
-    assert!(r0.events.contains(&Event::Kakan {
+
+    let r0 = &replay.rounds()[0];
+    assert_eq!(r0.initial_hands[Seat::EAST].len(), 13);
+    assert_eq!(
+        r0.wall.and_then(|w| w.source_hint.as_deref()),
+        Some("PAISHANHEX")
+    );
+    assert_eq!(indicators(r0), vec!["5sr", "C"]);
+    assert_eq!(ura(r0), vec!["E", "S"]);
+    // 庄家第 14 张 `0p` 必须成为 StartKyoku 后的第一条 Tsumo
+    assert_eq!(
+        exported(r0)[1],
+        Event::Tsumo {
+            actor: 0,
+            pai: "5pr".into()
+        }
+    );
+    assert_eq!(exported(r0)[2], Event::Reach { actor: 0 });
+    assert_eq!(
+        exported(r0)[3],
+        Event::Dahai {
+            actor: 0,
+            pai: "5pr".into(),
+            tsumogiri: Some(true)
+        }
+    );
+    assert_eq!(exported(r0)[4], Event::ReachAccepted { actor: 0 });
+    assert!(exported(r0).contains(&Event::Kakan {
         actor: 1,
         pai: "5p".into(),
         consumed: ["5pr".into(), "5p".into(), "5p".into()],
     }));
-    assert!(r0.events.contains(&Event::Hora {
+    assert!(exported(r0).contains(&Event::Hora {
         actor: 0,
         target: 1,
         pai: Some("5p".into()),
@@ -625,22 +773,41 @@ fn majsoul_protobuf_v210715_v0_and_json_produce_consistent_events_for_4p_and_3p(
                     ben: 0,
                     scores: vec![35000, 35000, 35000],
                     liqibang: 0,
-                    tiles0: s(&["1m","9m","1p","2p","3p","4p","5p","6p","1s","2s","3s","1z","4z","4z"]),
-                    tiles1: s(&["1m","9m","1p","2p","3p","4p","5p","6p","1s","2s","3s","2z","2z"]),
-                    tiles2: s(&["1m","9m","1p","2p","3p","4p","5p","6p","1s","2s","3s","3z","3z"]),
+                    tiles0: s(&[
+                        "1m", "9m", "1p", "2p", "3p", "4p", "5p", "6p", "1s", "2s", "3s", "1z",
+                        "4z", "4z",
+                    ]),
+                    tiles1: s(&[
+                        "1m", "9m", "1p", "2p", "3p", "4p", "5p", "6p", "1s", "2s", "3s", "2z",
+                        "2z",
+                    ]),
+                    tiles2: s(&[
+                        "1m", "9m", "1p", "2p", "3p", "4p", "5p", "6p", "1s", "2s", "3s", "3z",
+                        "3z",
+                    ]),
                     tiles3: vec![],
                     paishan: String::new(),
                     doras: s(&["0p"]),
                 },
             ),
-            wrap(".lq.RecordBaBei", &TestBaBei { seat: 0, doras: vec![] }),
+            wrap(
+                ".lq.RecordBaBei",
+                &TestBaBei {
+                    seat: 0,
+                    doras: vec![],
+                },
+            ),
         ],
         version: 0,
         actions: vec![],
     };
-    let sanma_replay = majsoul::parse_protobuf(&wrap(".lq.GameDetailRecords", &sanma_detail)).unwrap();
-    assert_eq!(sanma_replay.mode, GameMode::ThreePlayer);
-    assert!(sanma_replay.rounds[0].events.contains(&Event::Kita { actor: 0, pai: "N".into() }));
+    let sanma_replay =
+        majsoul::parse_protobuf(&wrap(".lq.GameDetailRecords", &sanma_detail)).unwrap();
+    assert_eq!(sanma_replay.config.mode, GameMode::ThreePlayer);
+    assert!(exported(&sanma_replay.rounds()[0]).contains(&Event::Kita {
+        actor: 0,
+        pai: "N".into()
+    }));
 
     // 已解码雀魂 JSON（RiichiEnv 形态数组）与 Protobuf 结果一致
     let mjsoul_json = serde_json::json!([
@@ -670,9 +837,9 @@ fn majsoul_protobuf_v210715_v0_and_json_produce_consistent_events_for_4p_and_3p(
             }
         }
     ]);
-    let json_replay = parse_auto(&gzip(mjsoul_json.to_string().as_bytes())).unwrap();
-    assert_eq!(json_replay.platform, ReplayPlatform::MajsoulJson);
-    assert_eq!(json_replay.rounds, replay.rounds);
+    let json_replay = parse(&gzip(mjsoul_json.to_string().as_bytes())).unwrap();
+    assert_eq!(json_replay.source, RecordSource::MajsoulJson);
+    assert_eq!(json_replay.rounds(), replay.rounds());
 }
 
 // =========================================================================
@@ -759,9 +926,9 @@ fn riichi_city_native_json_parses_4p_seat_rotation_melds_dora_and_3p_kita() {
         }
     });
 
-    let replay = parse_auto(&gzip(rc_4p.to_string().as_bytes())).unwrap();
-    assert_eq!(replay.platform, ReplayPlatform::RiichiCityJson);
-    assert_eq!(replay.mode, GameMode::FourPlayer);
+    let replay = parse(&gzip(rc_4p.to_string().as_bytes())).unwrap();
+    assert_eq!(replay.source, RecordSource::RiichiCityJson);
+    assert_eq!(replay.config.mode, GameMode::FourPlayer);
     assert_eq!(replay.game_id.as_deref(), Some("rc-test-log-001"));
     assert_eq!(replay.players[Seat::EAST].name, "EastDealer");
     assert_eq!(replay.players[Seat::SOUTH].name, "SouthPlayer");
@@ -769,27 +936,39 @@ fn riichi_city_native_json_parses_4p_seat_rotation_melds_dora_and_3p_kita() {
     assert_eq!(replay.players[Seat::NORTH].name, "NorthPlayer");
     assert_eq!(replay.players[Seat::EAST].final_points, Some(33_700));
 
-    let r0 = &replay.rounds[0];
-    assert_eq!(r0.dora_indicators, vec!["5pr", "5sr"]);
-    assert_eq!(r0.ura_indicators, vec!["E", "S"]);
-    assert_eq!(r0.events[1], Event::Tsumo { actor: 0, pai: "5mr".into() });
-    assert_eq!(r0.events[2], Event::Reach { actor: 0 });
+    let r0 = &replay.rounds()[0];
+    assert_eq!(indicators(r0), vec!["5pr", "5sr"]);
+    assert_eq!(ura(r0), vec!["E", "S"]);
     assert_eq!(
-        r0.events[3],
-        Event::Dahai { actor: 0, pai: "5mr".into(), tsumogiri: Some(true) }
+        exported(r0)[1],
+        Event::Tsumo {
+            actor: 0,
+            pai: "5mr".into()
+        }
     );
-    assert_eq!(r0.events[4], Event::ReachAccepted { actor: 0 });
-    assert!(r0.events.contains(&Event::Pon {
+    assert_eq!(exported(r0)[2], Event::Reach { actor: 0 });
+    assert_eq!(
+        exported(r0)[3],
+        Event::Dahai {
+            actor: 0,
+            pai: "5mr".into(),
+            tsumogiri: Some(true)
+        }
+    );
+    assert_eq!(exported(r0)[4], Event::ReachAccepted { actor: 0 });
+    assert!(exported(r0).contains(&Event::Pon {
         actor: 1,
         target: 0,
         pai: "5mr".into(),
         consumed: ["5m".into(), "5m".into()],
     }));
-    assert!(r0.events.contains(&Event::Ankan {
+    assert!(exported(r0).contains(&Event::Ankan {
         actor: 2,
         consumed: ["P".into(), "P".into(), "P".into(), "P".into()],
     }));
-    assert!(r0.events.contains(&Event::Dora { dora_marker: "5sr".into() }));
+    assert!(exported(r0).contains(&Event::Dora {
+        dora_marker: "5sr".into()
+    }));
 
     let ReplaySettlement::Agari { winners, deltas } = &r0.settlement else {
         panic!("expected Agari settlement");
@@ -799,7 +978,7 @@ fn riichi_city_native_json_parses_4p_seat_rotation_melds_dora_and_3p_kita() {
     assert_eq!(winners[0].from, Seat::WEST);
     assert_eq!(winners[0].yaku[0].name, "Riichi");
     assert_eq!(winners[1].seat, Seat::NORTH);
-    assert_eq!(deltas.as_slice(), &[8_700, 0, -11_600, 3_900]);
+    assert_eq!(deltas.unwrap().as_slice(), &[8_700, 0, -11_600, 3_900]);
 
     // 三麻一番街（含 action=13 拔北与流局）
     let rc_3p = serde_json::json!({
@@ -829,14 +1008,20 @@ fn riichi_city_native_json_parses_4p_seat_rotation_melds_dora_and_3p_kita() {
         }]
     });
     let r3 = riichi_city::parse_json(&rc_3p.to_string()).unwrap();
-    assert_eq!(r3.mode, GameMode::ThreePlayer);
-    assert!(r3.rounds[0].events.contains(&Event::Kita { actor: 0, pai: "N".into() }));
+    assert_eq!(r3.config.mode, GameMode::ThreePlayer);
+    assert!(exported(&r3.rounds()[0]).contains(&Event::Kita {
+        actor: 0,
+        pai: "N".into()
+    }));
 
     // 导出 MJAI JSONL 再重新解析往返一致
     let jsonl = replay.to_mjai_jsonl().unwrap();
     let roundtrip = replay_mjai::parse_jsonl(&jsonl).unwrap();
     assert_eq!(roundtrip.to_mjai_events(), replay.to_mjai_events());
-    assert_eq!(parse_auto(jsonl.as_bytes()).unwrap().to_mjai_events(), replay.to_mjai_events());
+    assert_eq!(
+        parse(jsonl.as_bytes()).unwrap().to_mjai_events(),
+        replay.to_mjai_events()
+    );
 }
 
 #[test]
@@ -894,25 +1079,31 @@ fn majsoul_notile_liuju_ankan_and_riichi_city_kakan_tsumo_and_suggested_configs(
         }
     });
     let ms = majsoul::parse_json(&mjsoul_json.to_string()).unwrap();
-    assert_eq!(ms.length, Some(GameLength::Tonpuu));
-    assert_eq!(ms.rounds.len(), 2);
-    assert!(ms.rounds[0].events.contains(&Event::Ankan {
+    assert_eq!(ms.config.length, GameLength::Tonpuu);
+    assert_eq!(ms.rounds().len(), 2);
+    assert!(exported(&ms.rounds()[0]).contains(&Event::Ankan {
         actor: 0,
         consumed: ["5mr".into(), "5m".into(), "5m".into(), "5m".into()],
     }));
-    let ReplaySettlement::Draw { reason, tenpai, deltas, .. } = &ms.rounds[0].settlement else {
+    let ReplaySettlement::Draw {
+        reason,
+        tenpai,
+        deltas,
+        ..
+    } = &ms.rounds()[0].settlement
+    else {
         panic!("expected draw");
     };
     assert_eq!(reason.as_deref(), Some("exhaustive_draw"));
     assert_eq!(tenpai.unwrap().as_slice(), &[true, false, true, false]);
-    assert_eq!(deltas.as_slice(), &[1500, -1500, 1500, -1500]);
+    assert_eq!(deltas.unwrap().as_slice(), &[1500, -1500, 1500, -1500]);
 
-    assert!(ms.rounds[1].events.contains(&Event::ReachAccepted { actor: 1 }));
-    let ReplaySettlement::Draw { reason, .. } = &ms.rounds[1].settlement else {
+    assert!(exported(&ms.rounds()[1]).contains(&Event::ReachAccepted { actor: 1 }));
+    let ReplaySettlement::Draw { reason, .. } = &ms.rounds()[1].settlement else {
         panic!("expected four_riichi draw");
     };
     assert_eq!(reason.as_deref(), Some("four_riichi"));
-    assert!(ms.suggested_config().validate().is_ok());
+    assert!(ms.config.clone().validate().is_ok());
 
     // 2) 一番街：吃 + 碰赤五 + 加杠保留赤五 + 显式 eventType=7 宝牌 + 自摸结算
     let rc_tsumo = serde_json::json!({
@@ -959,24 +1150,28 @@ fn majsoul_notile_liuju_ankan_and_riichi_city_kakan_tsumo_and_suggested_configs(
         }]
     });
     let rc = riichi_city::parse_json(&rc_tsumo.to_string()).unwrap();
-    assert!(rc.rounds[0].events.contains(&Event::Kakan {
+    assert!(exported(&rc.rounds()[0]).contains(&Event::Kakan {
         actor: 1,
         pai: "5p".into(),
         consumed: ["5pr".into(), "5p".into(), "5p".into()],
     }));
-    assert!(rc.rounds[0].events.contains(&Event::Dora { dora_marker: "C".into() }));
-    assert!(rc.rounds[0].events.contains(&Event::Hora {
+    assert!(exported(&rc.rounds()[0]).contains(&Event::Dora {
+        dora_marker: "C".into()
+    }));
+    assert!(exported(&rc.rounds()[0]).contains(&Event::Hora {
         actor: 1,
         target: 1,
         pai: Some("E".into()),
         deltas: Some(vec![-4000, 8000, -2000, -2000]),
         ura_markers: None,
     }));
-    assert!(rc.suggested_config().validate().is_ok());
+    assert!(rc.config.clone().validate().is_ok());
 
     // 3) 视角过滤：观察西家时只能看到西家起手和摸牌，其余三家隐藏为 `?`。
     let west_view = rc.seat_mjai_events(Seat::WEST).unwrap();
-    let Event::StartKyoku { tehais, .. } = &west_view[1] else { unreachable!() };
+    let Event::StartKyoku { tehais, .. } = &west_view[1] else {
+        unreachable!()
+    };
     assert!(tehais[0].iter().all(|t| t == "?"));
     assert!(tehais[1].iter().all(|t| t == "?"));
     assert!(tehais[2].iter().all(|t| t != "?"));
@@ -985,53 +1180,57 @@ fn majsoul_notile_liuju_ankan_and_riichi_city_kakan_tsumo_and_suggested_configs(
 
 #[test]
 fn native_replay_retains_rules_and_allows_explicit_overrides() {
-    use riichi_mahjong::record::GameRecord;
-    use riichi_mahjong::replay::Replay;
+    use riichi_mahjong::engine_log::EngineLog;
+
     use riichi_mahjong::rules::GameConfig;
 
     let mut config = GameConfig::tenhou(GameMode::ThreePlayer, GameLength::Tonpuu);
     config.starting_points = 40_000;
-    let record = GameRecord::new(config.clone());
-    let replay = Replay::from_game_record(&record, None).unwrap();
-    assert_eq!(replay.suggested_config(), config);
+    let record = EngineLog::new(config.clone());
+    let replay = record.to_record().unwrap();
+    assert_eq!(replay.config.clone(), config);
     assert_eq!(replay.audit(None).unwrap().config, config);
 
     let fallback = GameConfig::majsoul(config.mode, config.length);
-    assert_eq!(replay.audit(Some(fallback.clone())).unwrap().config, fallback);
+    assert_eq!(
+        replay.audit(Some(fallback.clone())).unwrap().config,
+        fallback
+    );
 
-    // Older serialized replays only contain the platform and rule hints.
-    let mut legacy = serde_json::to_value(&replay).unwrap();
-    legacy.as_object_mut().unwrap().remove("config").unwrap();
-    let restored: Replay = serde_json::from_value(legacy.clone()).unwrap();
-    assert_eq!(restored.suggested_config(), fallback);
-    assert_eq!(serde_json::to_value(restored).unwrap(), legacy);
+    let json = serde_json::to_string(&replay).unwrap();
+    assert_eq!(serde_json::from_str::<Record>(&json).unwrap(), replay);
 }
 
 #[test]
 fn external_and_native_replays_audit_through_event_tracker() {
     use riichi_mahjong::core::{Action, Response, SeatMap, Tile, TileType, Wall};
-    use riichi_mahjong::engine::{Choice, ChoiceOptions, Engine, EventTracker, GameMessage, NextStep};
-    use riichi_mahjong::record::{
-        decode_archived_json, encode_archived_json, ArchivedRecord, GameEvent, GameRecord,
-        MessageId, RecordMetadata,
+    use riichi_mahjong::engine::{
+        Choice, ChoiceOptions, Engine, EventTracker, GameMessage, NextStep,
     };
-    use riichi_mahjong::replay::Replay;
+    use riichi_mahjong::engine_log::{
+        decode_archived_json, encode_archived_json, ArchivedLog, EngineLog, LogEntry, LogMetadata,
+        MessageId,
+    };
+
     use riichi_mahjong::rules::{GameConfig, GameLength, Tobi};
 
-    // 1) 原生引擎跑出一局含立直与荣和的完整对局 -> ArchivedRecord 信封 -> Replay -> audit_strict。
+    // 1) 原生引擎跑出一局含立直与荣和的完整对局 -> ArchivedLog 信封 -> Replay -> audit_strict。
     let mut config = GameConfig::majsoul(GameMode::FourPlayer, GameLength::Tonpuu);
     config.starting_points = 1_000;
     config.end.tobi = Tobi::BelowZero;
 
     let mut engine = Engine::new(config.clone()).unwrap();
-    let mut record = GameRecord::new(config.clone());
+    let mut record = EngineLog::new(config.clone());
     let mut next_msg = 1u64;
-    let mut submit = |engine: &mut Engine, record: &mut GameRecord, msg: GameMessage| {
+    let mut submit = |engine: &mut Engine, record: &mut EngineLog, msg: GameMessage| {
         let id = MessageId::new(next_msg);
         next_msg += 1;
-        record.events.push(GameEvent::MessageReceived { message_id: id, message: msg.clone() });
+        record.events.push(LogEntry::MessageReceived {
+            message_id: id,
+            message: msg.clone(),
+        });
         let res = engine.submit(msg);
-        record.events.push(GameEvent::MessageProcessed {
+        record.events.push(LogEntry::MessageProcessed {
             message_id: id,
             status: res.status.clone(),
             changes: res.changes.clone(),
@@ -1047,11 +1246,19 @@ fn external_and_native_replays_audit_through_event_tracker() {
     slots[52] = Some(p5_3);
     used[usize::from(p5_3.id())] = true;
     let south_specs = [
-        (TileType::MAN_1, 0), (TileType::MAN_2, 0), (TileType::MAN_3, 0),
-        (TileType::MAN_4, 0), (TileType::MAN_5, 1), (TileType::MAN_6, 0),
-        (TileType::MAN_7, 0), (TileType::MAN_8, 0), (TileType::MAN_9, 0),
-        (TileType::PIN_4, 0), (TileType::PIN_6, 0),
-        (TileType::SOUTH, 0), (TileType::SOUTH, 1),
+        (TileType::MAN_1, 0),
+        (TileType::MAN_2, 0),
+        (TileType::MAN_3, 0),
+        (TileType::MAN_4, 0),
+        (TileType::MAN_5, 1),
+        (TileType::MAN_6, 0),
+        (TileType::MAN_7, 0),
+        (TileType::MAN_8, 0),
+        (TileType::MAN_9, 0),
+        (TileType::PIN_4, 0),
+        (TileType::PIN_6, 0),
+        (TileType::SOUTH, 0),
+        (TileType::SOUTH, 1),
     ];
     let south_positions: Vec<usize> = (0..3)
         .flat_map(|b| (16 * b + 4)..(16 * b + 8))
@@ -1069,9 +1276,17 @@ fn external_and_native_replays_audit_through_event_tracker() {
         .collect();
     let wall = Wall::new(tiles).unwrap();
 
-    let NextStep::AwaitWall { window_id } = engine.next() else { unreachable!() };
-    submit(&mut engine, &mut record, GameMessage::Wall { window_id, wall });
-    let NextStep::Choose { window_id, .. } = engine.next() else { unreachable!() };
+    let NextStep::AwaitWall { window_id } = engine.next() else {
+        unreachable!()
+    };
+    submit(
+        &mut engine,
+        &mut record,
+        GameMessage::Wall { window_id, wall },
+    );
+    let NextStep::Choose { window_id, .. } = engine.next() else {
+        unreachable!()
+    };
     submit(
         &mut engine,
         &mut record,
@@ -1081,7 +1296,9 @@ fn external_and_native_replays_audit_through_event_tracker() {
             choice: Choice::Action(Action::Discard(p5_3)),
         },
     );
-    let NextStep::Choose { window_id, .. } = engine.next() else { unreachable!() };
+    let NextStep::Choose { window_id, .. } = engine.next() else {
+        unreachable!()
+    };
     let south_opts = engine.options(window_id, Seat::SOUTH).unwrap();
     assert!(matches!(south_opts, ChoiceOptions::Responses(r) if r.contains(&Response::Ron)));
     submit(
@@ -1095,9 +1312,9 @@ fn external_and_native_replays_audit_through_event_tracker() {
     );
     assert_eq!(engine.next(), NextStep::Finished);
 
-    let archived = ArchivedRecord::new(
+    let archived = ArchivedLog::new(
         record,
-        RecordMetadata {
+        LogMetadata {
             game_id: Some("audit-1".into()),
             title: Some("Native Audit".into()),
             player_names: Some(SeatMap::new_four([
@@ -1106,17 +1323,17 @@ fn external_and_native_replays_audit_through_event_tracker() {
                 "W".into(),
                 "N".into(),
             ])),
-            ..RecordMetadata::default()
+            ..LogMetadata::default()
         },
     );
     let restored = decode_archived_json(encode_archived_json(&archived).unwrap()).unwrap();
-    let replay = Replay::from_archived_record(&restored).unwrap();
+    let replay = restored.to_record().unwrap();
     assert_eq!(replay.game_id.as_deref(), Some("audit-1"));
     assert_eq!(replay.rule_label.as_deref(), Some("Native Audit"));
     assert_eq!(replay.player_names(), vec!["E", "S", "W", "N"]);
 
     let json = serde_json::to_string(&replay).unwrap();
-    let replay: Replay = serde_json::from_str(&json).unwrap();
+    let replay: Record = serde_json::from_str(&json).unwrap();
     let audit = replay.audit_strict(None).unwrap();
     assert_eq!(audit.config, config);
     assert_eq!(audit, replay.audit_strict(Some(config.clone())).unwrap());

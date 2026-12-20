@@ -2,7 +2,7 @@ use super::*;
 use crate::algorithm::{agari_info, AgariContext};
 use crate::engine::settlement::{self, RecalculatedSettlement, SettlementTable};
 use crate::engine::{AgariDetails, AgariSource, DiscardRef, EndReason, WinnerDetails};
-use crate::mjai;
+use crate::record::TileFace;
 use crate::rules::UraDora;
 
 pub(crate) enum TrackedAgariError {
@@ -64,7 +64,7 @@ impl EventTracker {
     pub(crate) fn tracked_agari(
         &self,
         claims: &[(Seat, Seat)],
-        ura_names: &[String],
+        ura_names: &[TileFace],
     ) -> Result<(EndReason, AgariDetails), TrackedAgariError> {
         let round = self.round.as_ref().ok_or("no active round")?;
         let (first, target) = *claims.first().ok_or("no winning claims")?;
@@ -80,9 +80,7 @@ impl EventTracker {
             .iter()
             .take(ura_count)
             .map(|tile| {
-                let (kind, red) = mjai::parse_tile(tile)
-                    .ok_or_else(|| format!("unknown ura indicator {tile}"))?;
-                pool.allocate(kind, red).map_err(|error| error.to_string())
+                pool.resolve(tile).map_err(|error| error.to_string())
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut winners = Vec::with_capacity(claims.len());

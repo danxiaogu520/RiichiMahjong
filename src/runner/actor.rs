@@ -2,9 +2,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::core::{GameMode, Seat, SeatMap};
 use crate::engine::{Engine, GameChange, GameMessage, StepResult};
-use crate::record::{
+use crate::engine_log::{
     decode_jsonl, decode_jsonl_recovering_tail, encode_line, project_changes, project_state,
-    GameEvent, MessageId, RecordLine, SeatCursor, SeatHistoryUpdate, SeatRoundEnd,
+    LogEntry, MessageId, LogLine, SeatCursor, SeatHistoryUpdate, SeatRoundEnd,
     SeatVisibleChange,
 };
 use crate::rules::GameConfig;
@@ -12,7 +12,7 @@ use crate::rules::GameConfig;
 use super::durability::{conflict, inspect_append, read, Journal, Tail};
 use super::types::Subscriber;
 use super::{
-    RecordStore, RecordWriter, RunnerConfig, RunnerError, SeatPrompt, SeatUpdate, SeatWatch,
+    LogStore, LogWriter, RunnerConfig, RunnerError, SeatPrompt, SeatUpdate, SeatWatch,
     ServerRequestView, StoreError, SubmitReceipt,
 };
 
@@ -92,7 +92,7 @@ impl Published {
 }
 
 fn processed_line(id: MessageId, result: &StepResult) -> Result<String, RunnerError> {
-    Ok(encode_line(&RecordLine::Event(GameEvent::MessageProcessed {
+    Ok(encode_line(&LogLine::Event(LogEntry::MessageProcessed {
         message_id: id,
         status: result.status.clone(),
         changes: result.changes.clone(),
@@ -110,14 +110,14 @@ pub(super) struct Actor<W> {
     config: RunnerConfig,
 }
 
-impl<W: RecordWriter> Actor<W> {
-    pub async fn start<S: RecordStore<Writer = W>>(
+impl<W: LogWriter> Actor<W> {
+    pub async fn start<S: LogStore<Writer = W>>(
         game_config: GameConfig, store: &S, config: RunnerConfig,
     ) -> Result<Self, RunnerError> {
         // 在产生存储副作用前验证完整配置。
         let mode = game_config.mode;
         let engine = Engine::new(game_config.clone()).map_err(RunnerError::InvalidRules)?;
-        let header = encode_line(&RecordLine::Header { config: game_config })?;
+        let header = encode_line(&LogLine::Header { config: game_config })?;
         let (writer, position) = store.create_exclusive(header.as_bytes()).await?;
         if position.byte_len() != header.len() {
             return Err(conflict("created position differs from header length").into());
@@ -132,13 +132,13 @@ impl<W: RecordWriter> Actor<W> {
         })
     }
 
-    pub async fn recover<S: RecordStore<Writer = W>>(
+    pub async fn recover<S: LogStore<Writer = W>>(
         store: &S, config: RunnerConfig,
     ) -> Result<Self, RunnerError> {
         let writer = store.takeover().await?;
         let snapshot = read(&writer, config.storage_attempts).await?;
         let decoded = decode_jsonl_recovering_tail(&snapshot.bytes)?;
-        let record = decoded.record;
+        let record = decoded.log;
         let mode = record.config.mode;
         let mut replay = record.verify_replay()?;
         let mut journal = Journal {
@@ -149,7 +149,7 @@ impl<W: RecordWriter> Actor<W> {
         let mut published = Published::new(mode);
         let mut last_id = MessageId::new(0);
         for event in &record.events {
-            if let GameEvent::MessageProcessed { message_id, changes, .. } = event {
+            if let LogEntry::MessageProcessed { message_id, changes, .. } = event {
                 last_id = *message_id;
                 published.apply(changes, |_, _, _| {});
             }
@@ -183,7 +183,7 @@ impl<W: RecordWriter> Actor<W> {
     async fn submit_one(
         &mut self, id: MessageId, message: GameMessage,
     ) -> Result<(SubmitReceipt, Vec<GameChange>), RunnerError> {
-        let received = encode_line(&RecordLine::Event(GameEvent::MessageReceived {
+        let received = encode_line(&LogLine::Event(LogEntry::MessageReceived {
             message_id: id, message: message.clone(),
         }))?;
         self.journal.append(received.as_bytes()).await?;
@@ -223,8 +223,8 @@ impl<W: RecordWriter> Actor<W> {
             (Tail::Present, None) => {
                 let mut end = record.events.iter().rev();
                 let matching = matches!(end.next(),
-                    Some(GameEvent::MessageProcessed { message_id, .. }) if *message_id == id)
-                    && matches!(end.next(), Some(GameEvent::MessageReceived {
+                    Some(LogEntry::MessageProcessed { message_id, .. }) if *message_id == id)
+                    && matches!(end.next(), Some(LogEntry::MessageReceived {
                         message_id, message: stored,
                     }) if *message_id == id && stored == message);
                 if !matching { return Err(conflict("recovered tail belongs to another input").into()); }

@@ -26,7 +26,7 @@ impl StorePosition {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommittedRecord {
+pub struct CommittedLog {
     pub position: StorePosition,
     pub bytes: Vec<u8>,
 }
@@ -65,8 +65,8 @@ impl Error for StoreError {}
 /// Storage handle for a single match record selected by the caller.
 /// Creation atomically persists the complete header line; `takeover` fences any prior writer
 /// before returning the new writer. Backends are responsible for I/O timeouts.
-pub trait RecordStore: Send + Sync {
-    type Writer: RecordWriter;
+pub trait LogStore: Send + Sync {
+    type Writer: LogWriter;
 
     fn create_exclusive(
         &self, header: &[u8],
@@ -75,7 +75,7 @@ pub trait RecordStore: Send + Sync {
     fn takeover(&self) -> impl Future<Output = Result<Self::Writer, StoreError>> + Send;
 }
 
-impl<S: RecordStore + ?Sized> RecordStore for &S {
+impl<S: LogStore + ?Sized> LogStore for &S {
     type Writer = S::Writer;
 
     async fn create_exclusive(&self, header: &[u8]) -> Result<(Self::Writer, StorePosition), StoreError> {
@@ -93,8 +93,8 @@ impl<S: RecordStore + ?Sized> RecordStore for &S {
 /// Successful `append_at` returns `expected.after_append(bytes.len())?` and `truncate_at` returns
 /// `expected.at_new_length(keep_bytes)?`, incrementing `revision` by 1 atomically with the data change.
 /// Reconciling a timed-out write that actually committed must not bump `revision` a second time.
-pub trait RecordWriter: Send + Sync + 'static {
-    fn read_committed(&self) -> impl Future<Output = Result<CommittedRecord, StoreError>> + Send;
+pub trait LogWriter: Send + Sync + 'static {
+    fn read_committed(&self) -> impl Future<Output = Result<CommittedLog, StoreError>> + Send;
 
     fn append_at(
         &self, expected: StorePosition, bytes: &[u8],
@@ -108,23 +108,23 @@ pub trait RecordWriter: Send + Sync + 'static {
 #[derive(Debug, Default)]
 struct MemoryState {
     generation: u64,
-    record: Option<CommittedRecord>,
+    record: Option<CommittedLog>,
 }
 
-/// In-memory [`RecordStore`] backend. Clones share the same match state for testing or in-process takeover.
+/// In-memory [`LogStore`] backend. Clones share the same match state for testing or in-process takeover.
 #[derive(Debug, Default, Clone)]
-pub struct MemoryRecordStore {
+pub struct MemoryLogStore {
     inner: Arc<Mutex<MemoryState>>,
 }
 
-impl MemoryRecordStore {
+impl MemoryLogStore {
     pub fn new() -> Self { Self::default() }
 
     pub fn from_bytes(bytes: Vec<u8>) -> Self {
         let position = StorePosition::new(bytes.len(), 1);
         Self {
             inner: Arc::new(Mutex::new(MemoryState {
-                generation: 0, record: Some(CommittedRecord { position, bytes }),
+                generation: 0, record: Some(CommittedLog { position, bytes }),
             })),
         }
     }
@@ -134,27 +134,27 @@ impl MemoryRecordStore {
     }
 
     /// Inspects committed bytes without taking over writer ownership.
-    pub fn snapshot(&self) -> Result<CommittedRecord, StoreError> {
+    pub fn snapshot(&self) -> Result<CommittedLog, StoreError> {
         self.lock()?.record.clone().ok_or(StoreError::NotFound)
     }
 }
 
 #[derive(Debug)]
-pub struct MemoryRecordWriter {
-    store: MemoryRecordStore,
+pub struct MemoryLogWriter {
+    store: MemoryLogStore,
     generation: u64,
 }
 
-impl MemoryRecordWriter {
+impl MemoryLogWriter {
     fn access<T>(
-        &self, run: impl FnOnce(&mut CommittedRecord) -> Result<T, StoreError>,
+        &self, run: impl FnOnce(&mut CommittedLog) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
         let mut state = self.store.lock()?;
         if state.generation != self.generation { return Err(StoreError::Fenced); }
         run(state.record.as_mut().ok_or(StoreError::NotFound)?)
     }
 
-    fn compare(record: &CommittedRecord, expected: StorePosition) -> Result<(), StoreError> {
+    fn compare(record: &CommittedLog, expected: StorePosition) -> Result<(), StoreError> {
         if record.position == expected {
             Ok(())
         } else {
@@ -163,28 +163,28 @@ impl MemoryRecordWriter {
     }
 }
 
-impl RecordStore for MemoryRecordStore {
-    type Writer = MemoryRecordWriter;
+impl LogStore for MemoryLogStore {
+    type Writer = MemoryLogWriter;
 
     async fn create_exclusive(&self, header: &[u8]) -> Result<(Self::Writer, StorePosition), StoreError> {
         let mut state = self.lock()?;
         if state.record.is_some() { return Err(StoreError::AlreadyExists); }
         let position = StorePosition::new(header.len(), 1);
         state.generation = 1;
-        state.record = Some(CommittedRecord { position, bytes: header.to_vec() });
-        Ok((MemoryRecordWriter { store: self.clone(), generation: 1 }, position))
+        state.record = Some(CommittedLog { position, bytes: header.to_vec() });
+        Ok((MemoryLogWriter { store: self.clone(), generation: 1 }, position))
     }
 
     async fn takeover(&self) -> Result<Self::Writer, StoreError> {
         let mut state = self.lock()?;
         if state.record.is_none() { return Err(StoreError::NotFound); }
         state.generation = state.generation.checked_add(1).ok_or(StoreError::Capacity)?;
-        Ok(MemoryRecordWriter { store: self.clone(), generation: state.generation })
+        Ok(MemoryLogWriter { store: self.clone(), generation: state.generation })
     }
 }
 
-impl RecordWriter for MemoryRecordWriter {
-    async fn read_committed(&self) -> Result<CommittedRecord, StoreError> {
+impl LogWriter for MemoryLogWriter {
+    async fn read_committed(&self) -> Result<CommittedLog, StoreError> {
         self.access(|record| Ok(record.clone()))
     }
 
