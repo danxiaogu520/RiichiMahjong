@@ -3,20 +3,18 @@
 //! `riichi-mahjong` provides a layered architecture covering hand-efficiency analysis,
 //! winning-hand scoring, 18 validated rule presets, a deterministic synchronous game engine,
 //! event-sourced match records with single-seat information hiding, multi-platform replay
-//! parsing and auditing, an asynchronous Tokio game runner, and a Mortal AI adapter.
+//! parsing and auditing, an asynchronous Tokio game runner, and synchronous local bots using seat-filtered views.
 //!
 //! # Architecture & Feature Flags
 //!
-//! The four core modules ([`core`], [`rules`], [`algorithm`], [`engine`]) are always available
+//! The core modules ([`core`], [`rules`], [`algorithm`], [`engine`], [`bot`]) are always available
 //! and depend only on `serde` (pure synchronous Rust, compatible with `wasm32`).
 //!
 //! | Feature | Default | Enables | Extra dependencies |
 //! |---|---|---|---|
-//! | `record` | Yes | `record` — JSON/JSONL match archives, SHA-256 semantic fingerprints, and seat projections | `serde_json`, `sha2` |
-//! | `mjai` | Yes | `mjai` — MJAI JSONL types/codecs and `engine::EventTracker::apply_mjai_event` | `serde_json`, `flate2` |
-//! | `replay` | No | `replay` — Tenhou XML/JSON, Mahjong Soul Protobuf/JSON, Riichi City JSON, MJAI parsers & auditing | `record`, `mjai`, `prost`, `quick-xml` |
-//! | `runner` | No | `runner` — Tokio actor driver with durable record store hooks and seat streams | `record`, `tokio` (`rt`, `sync`) |
-//! | `mortal` | No | `mortal` — Mortal / external MJAI stdio bot adapter | `runner`, `mjai`, `tokio` (`process`, `io-util`, `time`) |
+//! | `record` | Yes | `record` — game timelines, seat views and audits, plus `engine_log` for deterministic replay and recovery | `serde_json`, `sha2` |
+//! | `import` | No | `import` — Tenhou XML/JSON, Mahjong Soul Protobuf/JSON, Riichi City JSON, MJAI parsers | `record`, `flate2`, `prost`, `quick-xml` |
+//! | `runner` | No | `runner` — Tokio actor driver with durable engine log storage and seat streams | `record`, `tokio` (`rt`, `sync`) |
 //! | `full` | No | Enables all optional features above | All |
 //!
 //! # Quick Start
@@ -108,20 +106,18 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 pub mod algorithm;
+pub mod bot;
 pub mod core;
 pub mod engine;
-#[cfg(feature = "mjai")]
-#[cfg_attr(docsrs, doc(cfg(feature = "mjai")))]
-pub mod mjai;
-#[cfg(feature = "mortal")]
-#[cfg_attr(docsrs, doc(cfg(feature = "mortal")))]
-pub mod mortal;
 #[cfg(feature = "record")]
 #[cfg_attr(docsrs, doc(cfg(feature = "record")))]
 pub mod record;
-#[cfg(feature = "replay")]
-#[cfg_attr(docsrs, doc(cfg(feature = "replay")))]
-pub mod replay;
+#[cfg(feature = "record")]
+#[cfg_attr(docsrs, doc(cfg(feature = "record")))]
+pub mod engine_log;
+#[cfg(feature = "import")]
+#[cfg_attr(docsrs, doc(cfg(feature = "import")))]
+pub mod import;
 pub mod rules;
 #[cfg(feature = "runner")]
 #[cfg_attr(docsrs, doc(cfg(feature = "runner")))]

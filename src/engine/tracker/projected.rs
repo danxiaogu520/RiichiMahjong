@@ -1,6 +1,6 @@
 use super::apply::RoundStart;
 use super::*;
-use crate::record::{SeatKan, SeatVisibleChange};
+use crate::engine_log::{SeatKan, SeatVisibleChange};
 
 impl From<SeatKan> for TrackedKan {
     fn from(value: SeatKan) -> Self {

@@ -27,8 +27,8 @@ use riichi_mahjong::engine::{
     response_window, EndReason, Engine, GameChange, GameMessage, GameState, NextStep, Phase,
     ResponseSlot, ResponseSource, RoundView, SubmitStatus, WindowId,
 };
-use riichi_mahjong::record::{
-    decode_line, encode_line, GameEvent, MessageId, RecordLine,
+use riichi_mahjong::engine_log::{
+    decode_line, encode_line, LogEntry, MessageId, LogLine,
 };
 use riichi_mahjong::rules::{AgariRules, GameConfig, GameLength};
 
@@ -489,7 +489,7 @@ fn load_trace(
     let mut lines = fixture.split_inclusive('\n');
     let header = lines.next().expect("fixture has a header");
     inputs.frame(header.as_bytes());
-    let RecordLine::Header { config: rules } = decode_line(header).expect(name) else {
+    let LogLine::Header { config: rules } = decode_line(header).expect(name) else {
         panic!("{name}: expected a header");
     };
 
@@ -499,7 +499,7 @@ fn load_trace(
     for (i, line) in lines.enumerate() {
         inputs.frame(line.as_bytes());
         let message_number = i + 1;
-        let RecordLine::Event(GameEvent::MessageReceived { message_id, message }) =
+        let LogLine::Event(LogEntry::MessageReceived { message_id, message }) =
             decode_line(line).unwrap_or_else(|err| panic!("{name}, message {message_number}: {err}"))
         else {
             panic!("{name}: expected input message {message_number}");
@@ -516,10 +516,10 @@ fn load_trace(
         for change in &step.changes {
             coverage.observe(change);
         }
-        let processed = GameEvent::MessageProcessed {
+        let processed = LogEntry::MessageProcessed {
             message_id, status: step.status, changes: step.changes, next: step.next,
         };
-        outputs.frame(encode_line(&RecordLine::Event(processed)).unwrap().as_bytes());
+        outputs.frame(encode_line(&LogLine::Event(processed)).unwrap().as_bytes());
         messages.push(message);
     }
     assert_eq!(engine.next(), NextStep::Finished, "{name}");

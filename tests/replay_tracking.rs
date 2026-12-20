@@ -1,7 +1,8 @@
 use riichi_mahjong::core::{Action, GameMode, Meld, Response, Seat, TileType};
 use riichi_mahjong::engine::{EventTracker, FuritenState, TrackedKan, TrackedTurn};
-use riichi_mahjong::mjai::{decode_jsonl, Event};
-use riichi_mahjong::replay::{mjai as replay_mjai, LegalityWarning, ReplayError};
+use riichi_mahjong::import::mjai as replay_mjai;
+use riichi_mahjong::import::mjai::{decode_jsonl, Event};
+use riichi_mahjong::record::{Event as Fact, LegalityWarning, RecordError};
 use riichi_mahjong::rules::{GameConfig, GameLength};
 
 fn apply_events(tracker: &mut EventTracker, jsonl: &str) {
@@ -32,7 +33,10 @@ fn majsoul_accepts_a_dealer_with_fourteen_tiles_and_no_separate_draw() {
     let audit = replay.audit_strict(None).unwrap();
     let settlement = &audit.rounds[0].settlement;
     assert!(settlement.calculated.is_some());
-    assert!(settlement.unavailable.iter().any(|s| s.contains("point deltas")));
+    assert!(settlement
+        .unavailable
+        .iter()
+        .any(|s| s.contains("point deltas")));
     assert!(!settlement.is_verified());
 }
 
@@ -48,12 +52,20 @@ fn ordinary_wait_on_an_ankan_does_not_make_the_riichi_winner_furiten() {
         scores: vec![25_000; 4],
         tehais: vec![
             vec!["?".into(); 13],
-            "2m 2m 1p 2p 3p 5p 6p 2s 2s 2s 4s 5sr 5s".split_whitespace().map(str::to_owned).collect(),
-            "4p 4p 4p 7m 8m 9m 7s 8s 9s S S F F".split_whitespace().map(str::to_owned).collect(),
+            "2m 2m 1p 2p 3p 5p 6p 2s 2s 2s 4s 5sr 5s"
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect(),
+            "4p 4p 4p 7m 8m 9m 7s 8s 9s S S F F"
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect(),
             vec!["?".into(); 13],
         ],
     }];
-    events.extend(decode_jsonl(r#"
+    events.extend(
+        decode_jsonl(
+            r#"
 {"type":"tsumo","actor":0,"pai":"E"}
 {"type":"dahai","actor":0,"pai":"E","tsumogiri":false}
 {"type":"tsumo","actor":1,"pai":"2m"}
@@ -67,7 +79,10 @@ fn ordinary_wait_on_an_ankan_does_not_make_the_riichi_winner_furiten() {
 {"type":"dahai","actor":2,"pai":"7p","tsumogiri":true}
 {"type":"hora","actor":1,"target":2,"pai":"7p","deltas":[0,6200,-5200,0],"ura_markers":["7m","9s"]}
 {"type":"end_kyoku"}
-"#).unwrap());
+"#,
+        )
+        .unwrap(),
+    );
     let replay = replay_mjai::from_events(events).unwrap();
     let audit = replay.audit_strict(None).unwrap();
     assert!(audit.rounds[0].settlement.is_verified());
@@ -145,7 +160,10 @@ fn sanma_replay_preserves_pon_identity_through_kakan_and_kita() {
 
     apply_events(&mut tracker, RED_FIVE_PON);
     let round = tracker.round().unwrap();
-    assert_eq!(round.players[Seat::SOUTH].melds.as_slice(), std::slice::from_ref(&pon));
+    assert_eq!(
+        round.players[Seat::SOUTH].melds.as_slice(),
+        std::slice::from_ref(&pon)
+    );
     assert_eq!(round.players[Seat::SOUTH].concealed_count, 11);
     let reference = round.players[Seat::EAST].discards.as_slice()[0]
         .called_by
@@ -395,7 +413,12 @@ fn audit_orders_legality_warnings_and_locates_a_broken_call() {
         round_index: 0,
         event_index: 5,
         detail: format!(
-            "riichi discard `P` by {:?} not in legal actions",
+            "riichi discard `{:?}` by {:?} not in legal actions",
+            riichi_mahjong::record::TileFace {
+                copy: None,
+                kind: riichi_mahjong::core::TileType::from_index(31).unwrap(),
+                red: false
+            },
             Seat::SOUTH
         ),
     };
@@ -408,31 +431,40 @@ fn audit_orders_legality_warnings_and_locates_a_broken_call() {
         .starts_with(&format!("tsumo by {:?} not in legal actions", Seat::WEST)));
     assert_eq!(
         replay.audit_strict(None),
-        Err(ReplayError::Format(format!(
-            "round 0 event 5: {}",
-            warning.detail
-        )))
+        Err(RecordError::InvalidRecord {
+            detail: format!("round 0 event 5: {}", warning.detail)
+        })
     );
 
     let mut broken = replay;
-    let Event::Pon { target, .. } = &mut broken.rounds[0].events[3] else {
+    let Fact::Pon { from: target, .. } = &mut broken.events[3] else {
         panic!("expected a pon at event 3");
     };
-    *target = 2;
-    assert_eq!(broken.audit(None), Err(ReplayError::Format(format!(
+    *target = Seat::WEST;
+    assert_eq!(broken.audit(None), Err(RecordError::InvalidRecord{detail:format!(
         "round 0 event 3: inconsistent table state: open call target {:?} differs from last discarder {:?}",
         Seat::WEST, Seat::EAST,
-    ))));
+    )}));
 }
 
 #[test]
 fn audit_warns_when_known_hand_has_no_response() {
     let mut events = vec![sanma_opening()];
     events.extend(decode_jsonl(RED_FIVE_DISCARD).unwrap());
-    events.extend(decode_jsonl(r#"
+    events.extend(
+        decode_jsonl(
+            r#"
 {"type":"hora","actor":2,"target":0,"pai":"5pr"}
 {"type":"end_kyoku"}
-"#).unwrap());
-    let audit = replay_mjai::from_events(events).unwrap().audit(None).unwrap();
-    assert!(audit.warnings().any(|w| w.event_index == 3 && w.detail.contains("ron")));
+"#,
+        )
+        .unwrap(),
+    );
+    let audit = replay_mjai::from_events(events)
+        .unwrap()
+        .audit(None)
+        .unwrap();
+    assert!(audit
+        .warnings()
+        .any(|w| w.event_index == 3 && w.detail.contains("ron")));
 }

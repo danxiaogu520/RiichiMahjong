@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub enum DiscardKind {
     Tsumogiri,
     Tedashi,
+    /// The source did not establish whether the discard was drawn this turn.
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

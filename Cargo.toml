@@ -3,7 +3,7 @@ name = "riichi-mahjong"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
-description = "Comprehensive 4-player and 3-player (sanma) Riichi Mahjong engine, shanten/scoring algorithms, 18 rule presets, replay parsers, and Mortal AI adapter"
+description = "Comprehensive 4-player and 3-player (sanma) Riichi Mahjong engine, shanten/scoring algorithms, 18 rule presets, replay parsers, and seat-filtered views and local bots"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/danxiaogu520/RiichiMahjong"
@@ -19,24 +19,18 @@ exclude = [
 ]
 
 [features]
-default = ["record", "mjai"]
-full = ["record", "mjai", "replay", "runner", "mortal"]
+default = ["record"]
+full = ["record", "import", "runner"]
 
-# Event-sourced game records, JSON/JSONL codecs, SHA-256 semantic fingerprints, and single-seat projections.
+# Unified game timelines, audits, and separate engine logs with verification and recovery.
 record = ["dep:serde_json", "dep:sha2"]
 
-# MJAI JSONL protocol types, tile conversion, and `EventTracker::apply_mjai_event`.
-mjai = ["dep:serde_json", "dep:flate2"]
-
 # Multi-platform replay parsers (Tenhou XML/JSON, Mahjong Soul Protobuf/JSON, Riichi City JSON, MJAI)
-# plus legality and settlement auditing.
-replay = ["record", "mjai", "dep:flate2", "dep:prost", "dep:quick-xml"]
+# Writing and auditing observations only requires the record feature.
+import = ["record", "dep:flate2", "dep:prost", "dep:quick-xml"]
 
 # Asynchronous Tokio game runner with durable record store hooks and seat update streams.
 runner = ["record", "dep:tokio"]
-
-# Mortal AI / external MJAI stdio bot adapter (adds Tokio process, I/O, and timer support).
-mortal = ["runner", "mjai", "tokio/process", "tokio/io-util", "tokio/time"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -62,16 +56,12 @@ required-features = ["record"]
 
 [[test]]
 name = "replay_import"
-required-features = ["replay"]
+required-features = ["import"]
 
 [[test]]
 name = "replay_parsers"
-required-features = ["replay"]
+required-features = ["import"]
 
 [[test]]
 name = "replay_tracking"
-required-features = ["replay"]
-
-[[test]]
-name = "mortal_integration"
-required-features = ["mortal", "replay"]
+required-features = ["import"]

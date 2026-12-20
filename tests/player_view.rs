@@ -1,0 +1,317 @@
+use riichi_mahjong::{
+    bot::{EfficiencyBot, RandomBot, TsumogiriBot},
+    core::{GameMode, Seat, Wall},
+    engine::{Choice, Engine, EventTracker, GameMessage, LegalOptions, NextStep, SubmitStatus},
+    rules::{GameConfig, GameLength},
+};
+
+#[test]
+fn native_views_and_bots_use_only_offered_choices() {
+    for mode in [GameMode::ThreePlayer, GameMode::FourPlayer] {
+        let config = GameConfig::majsoul(mode, GameLength::Tonpuu);
+        let mut engine = Engine::new(config.clone()).unwrap();
+        let mut tracker = EventTracker::for_seat(config, Seat::EAST).unwrap();
+        assert!(tracker.view_for(Seat::SOUTH).is_err());
+        let NextStep::AwaitWall { window_id } = engine.next() else {
+            panic!()
+        };
+        let wall = Wall::new_for_mode(mode, mode.tile_set().tiles().collect::<Vec<_>>()).unwrap();
+        let mut step = engine.submit(GameMessage::Wall { window_id, wall });
+        let mut rng = RandomBot::new(17);
+        let mut same = RandomBot::new(17);
+        for _ in 0..48 {
+            for change in &step.changes {
+                tracker.apply_game_change(change).unwrap();
+            }
+            let NextStep::Choose { window_id, pending } = engine.next() else {
+                break;
+            };
+            assert_eq!(
+                engine.view_for(Seat::EAST).unwrap(),
+                tracker.view_for(Seat::EAST).unwrap()
+            );
+            let seat = mode.seats().iter().copied().find(|&s| pending[s]).unwrap();
+            let view = engine.view_for(seat).unwrap();
+            let random = rng.choose(&view);
+            assert_eq!(random, same.choose(&view));
+            for choice in [
+                random,
+                EfficiencyBot.choose(&view),
+                TsumogiriBot.choose(&view),
+            ] {
+                assert!(match (&view.options, choice.unwrap()) {
+                    (LegalOptions::Actions(a), Choice::Action(c)) => a.contains(&c),
+                    (LegalOptions::Responses(r), Choice::Response(c)) => r.contains(&c),
+                    _ => false,
+                });
+            }
+            step = engine.submit(GameMessage::Choose {
+                seat,
+                window_id,
+                choice: TsumogiriBot.choose(&view).unwrap(),
+            });
+            assert!(!matches!(step.status, SubmitStatus::Rejected(_)));
+        }
+    }
+}
+
+#[cfg(feature = "record")]
+#[test]
+fn running_native_and_projected_records_share_the_live_view() {
+    use riichi_mahjong::{
+        engine_log::{project_changes, EngineLog, LogEntry, MessageId},
+        record::{Progress, Record},
+    };
+    let config = GameConfig::tenhou(GameMode::FourPlayer, GameLength::Hanchan);
+    let mut engine = Engine::new(config.clone()).unwrap();
+    let NextStep::AwaitWall { window_id } = engine.next() else {
+        panic!()
+    };
+    let wall = Wall::new(config.mode.tile_set().tiles().collect::<Vec<_>>()).unwrap();
+    let message = GameMessage::Wall { window_id, wall };
+    let step = engine.submit(message.clone());
+    let mut game = EngineLog::new(config.clone());
+    let message_id = MessageId::new(1);
+    game.events.push(LogEntry::MessageReceived {
+        message_id,
+        message,
+    });
+    game.events.push(LogEntry::MessageProcessed {
+        message_id,
+        status: step.status,
+        changes: step.changes.clone(),
+        next: step.next,
+    });
+    let native = game.to_record().unwrap();
+    assert_eq!(native.progress(), Progress::Playing);
+    assert!(native.view_at(0, Seat::EAST).unwrap().round.is_none());
+    assert!(native.view_at(native.len() + 1, Seat::EAST).is_err());
+    for &observer in config.mode.seats() {
+        let projected = Record::from_visible_changes(
+            config.clone(),
+            observer,
+            &project_changes(&step.changes, observer),
+        )
+        .unwrap();
+        assert_eq!(native.walls[&0].positions.len(), 136);
+        assert_eq!(native.project(observer).unwrap(), projected);
+        assert!(projected.walls.is_empty());
+        assert!(projected.project(observer.next_in(config.mode)).is_err());
+        let json = serde_json::to_vec(&projected).unwrap();
+        let projected: Record = serde_json::from_slice(&json).unwrap();
+        let live = engine.view_for(observer).unwrap();
+        assert_eq!(native.view_for(observer).unwrap(), live);
+        assert_eq!(projected.view_for(observer).unwrap(), live);
+        assert!(projected.view_for(observer.next_in(config.mode)).is_err());
+    }
+}
+
+#[cfg(feature = "import")]
+#[test]
+fn all_fifty_source_rounds_replay_without_a_wall() {
+    use riichi_mahjong::{
+        import,
+        record::{Event, Record},
+    };
+    let mut rounds = 0;
+    for name in [
+        "tenhou-four-player.json",
+        "tenhou-four-player-finished.json",
+        "tenhou-three-player.xml",
+        "majsoul-three-player.mjai.jsonl",
+        "riichi-city-three-player.json",
+    ] {
+        let bytes = std::fs::read(format!("tests/fixtures/replay/{name}")).unwrap();
+        let record = import::parse(&bytes).unwrap();
+        let r = &record;
+        assert!(r.walls.is_empty());
+        rounds += r
+            .events
+            .iter()
+            .filter(|e| matches!(e, Event::RoundStarted { .. }))
+            .count();
+        let encoded = serde_json::to_vec(&record).unwrap();
+        let decoded: Record = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(record, decoded);
+        for &seat in r.config.mode.seats() {
+            let v = record
+                .view_for(seat)
+                .unwrap_or_else(|e| panic!("{name} {seat:?} {e}"));
+            assert_eq!(v.options, LegalOptions::Idle);
+        }
+    }
+    assert_eq!(rounds, 50);
+}
+
+#[cfg(feature = "import")]
+#[test]
+fn partial_hand_unknown_draw_and_eof_do_not_invent_information() {
+    use riichi_mahjong::{
+        core::DiscardKind,
+        import,
+        record::{Event, Progress, WallEvidence},
+    };
+    let input = concat!(
+        r#"{"type":"start_kyoku","bakaze":"E","kyoku":1,"honba":0,"kyotaku":0,"oya":0,"scores":[25000,25000,25000,25000],"dora_marker":"1s","tehais":[["5p","?","?","?","?","?","?","?","?","?","?","?","?"],["?","?","?","?","?","?","?","?","?","?","?","?","?"],["?","?","?","?","?","?","?","?","?","?","?","?","?"],["?","?","?","?","?","?","?","?","?","?","?","?","?"]]}"#,
+        "\n",
+        r#"{"type":"tsumo","actor":0,"pai":"?"}"#
+    );
+    let mut record = import::parse(input.as_bytes()).unwrap();
+    assert_eq!(record.progress(), Progress::Playing);
+    assert_eq!(record.len(), 2);
+    let east = record.view_for(Seat::EAST).unwrap();
+    assert_eq!(east.options, LegalOptions::Unknown);
+    assert!(EfficiencyBot.choose(&east).is_none());
+    let round = east.round.as_ref().unwrap();
+    assert!(round.hand.is_none() && round.drawn.is_none());
+    assert_eq!(round.partial.len(), 1);
+    assert!(record
+        .view_for(Seat::SOUTH)
+        .unwrap()
+        .round
+        .unwrap()
+        .partial
+        .is_empty());
+    let data = &mut record;
+    let Event::RoundStarted { hands, .. } = &data.events[0] else {
+        panic!()
+    };
+    let tile = hands[Seat::EAST][0].unwrap();
+    let mut evidence = WallEvidence::default();
+    evidence.positions.insert(60, tile);
+    data.walls.insert(0, evidence);
+    data.events.push(Event::Discard {
+        seat: Seat::EAST,
+        tile,
+        tsumogiri: None,
+    });
+    data.events.push(Event::DrawnRound {
+        declarer: None,
+        reason: None,
+        deltas: None,
+    });
+    assert_eq!(record.view_at(2, Seat::EAST).unwrap(), east);
+    let after = record.view_at(3, Seat::EAST).unwrap().round.unwrap();
+    assert!(after.partial.is_empty());
+    assert_eq!(
+        after.players[Seat::EAST].discards.as_slice()[0].kind,
+        DiscardKind::Unknown
+    );
+    assert_eq!(record.progress(), Progress::BetweenRounds);
+    assert!(record.view_for(Seat::EAST).unwrap().points.is_none());
+}
+
+#[cfg(feature = "import")]
+#[test]
+fn later_red_tiles_and_game_end_do_not_change_previous_views() {
+    use riichi_mahjong::{import, record::Progress};
+    let log = include_str!("fixtures/replay/majsoul-three-player.mjai.jsonl");
+    let prefix = log.lines().take(2).collect::<Vec<_>>().join("\n");
+    let early = import::parse(prefix.as_bytes()).unwrap();
+    let full = import::parse(log.as_bytes()).unwrap();
+    assert_eq!(early.progress(), Progress::Playing);
+    assert_eq!(full.progress(), Progress::Finished);
+    assert_eq!(
+        early.view_for(Seat::EAST).unwrap(),
+        full.view_at(early.len(), Seat::EAST).unwrap()
+    );
+}
+
+#[cfg(feature = "import")]
+#[test]
+fn majsoul_preserves_red_tiles_and_unknown_discard_origin() {
+    use riichi_mahjong::{
+        import,
+        record::{Event, RecordSource},
+    };
+    let log = serde_json::json!({"actions":[
+        {"name":"RecordNewRound","data":{"chang":0,"ju":0,"ben":0,"liqibang":0,
+         "scores":[25000,25000,25000,25000],"doras":["1z"],"tiles0":vec!["?";13]}},
+        {"name":"RecordDealTile","data":{"seat":0,"tile":"0p"}},
+        {"name":"RecordDiscardTile","data":{"seat":0,"tile":"0p"}}
+    ]});
+    let r = import::parse(log.to_string().as_bytes()).unwrap();
+    assert_eq!(r.source, RecordSource::MajsoulJson);
+    let [Event::RoundStarted {
+        hands, indicator, ..
+    }, Event::Draw {
+        tile: Some(drawn), ..
+    }, Event::Discard {
+        tile,
+        tsumogiri: None,
+        ..
+    }] = r.events.as_slice()
+    else {
+        panic!("{:?}", r.events)
+    };
+    assert_eq!(indicator.kind, riichi_mahjong::core::TileType::EAST);
+    assert_eq!(hands[Seat::EAST], vec![None; 13]);
+    assert!(drawn.red);
+    assert_eq!(drawn, tile);
+}
+
+#[cfg(feature = "record")]
+#[test]
+fn every_live_seat_can_replay_the_same_timeline() {
+    use riichi_mahjong::engine_log::{project_changes, EngineLog, LogEntry, MessageId};
+    use riichi_mahjong::record::Record;
+    for mode in [GameMode::ThreePlayer, GameMode::FourPlayer] {
+        let config = GameConfig::majsoul(mode, GameLength::Tonpuu);
+        let mut engine = Engine::new(config.clone()).unwrap();
+        let mut log = EngineLog::new(config.clone());
+        let mut views = riichi_mahjong::core::SeatMap::from_fn(mode, |seat| {
+            Record::for_seat(config.clone(), seat).unwrap()
+        });
+        let mut bot = RandomBot::new(13);
+        for i in 1..=64 {
+            let message = match engine.next() {
+                NextStep::AwaitWall { window_id } if i == 1 => GameMessage::Wall {
+                    window_id,
+                    wall: Wall::new_for_mode(mode, mode.tile_set().tiles().collect::<Vec<_>>())
+                        .unwrap(),
+                },
+                NextStep::Choose { window_id, pending } => {
+                    let seat = mode.seats().iter().copied().find(|&s| pending[s]).unwrap();
+                    let choice = bot.choose(&engine.view_for(seat).unwrap()).unwrap();
+                    GameMessage::Choose {
+                        window_id,
+                        seat,
+                        choice,
+                    }
+                }
+                _ => break,
+            };
+            let message_id = MessageId::new(i);
+            log.events.push(LogEntry::MessageReceived {
+                message_id,
+                message: message.clone(),
+            });
+            let step = engine.submit(message);
+            for (seat, view) in views.iter_mut() {
+                for change in project_changes(&step.changes, seat) {
+                    view.push_visible(&change).unwrap();
+                }
+            }
+            log.events.push(LogEntry::MessageProcessed {
+                message_id,
+                status: step.status,
+                changes: step.changes,
+                next: step.next,
+            });
+            let record = log.to_record().unwrap();
+            for (seat, view) in views.iter() {
+                let live = engine.view_for(seat).unwrap();
+                assert_eq!(
+                    view.view_for(seat).unwrap(),
+                    live,
+                    "projected {mode:?} {seat:?} step {i}"
+                );
+                assert_eq!(
+                    record.view_for(seat).unwrap(),
+                    live,
+                    "native {mode:?} {seat:?} step {i}"
+                );
+            }
+        }
+    }
+}

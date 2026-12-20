@@ -163,7 +163,7 @@ impl Ledger {
             .map(|points| i32::try_from(points).expect("balance exceeds GameState range"))
     }
 
-    #[cfg(feature = "replay")]
+    #[cfg(feature = "record")]
     fn balances_fit(&self) -> bool {
         self.points.values().all(|&points| i32::try_from(points).is_ok())
     }
@@ -805,7 +805,7 @@ fn round_continuation(
     }
 }
 
-#[cfg(feature = "replay")]
+#[cfg(feature = "record")]
 pub(crate) struct RecalculatedSettlement {
     pub before_final_award: SeatMap<i32>,
     pub points_after: SeatMap<i32>,
@@ -814,7 +814,7 @@ pub(crate) struct RecalculatedSettlement {
     pub agari: Option<AgariDetails>,
 }
 
-#[cfg(feature = "replay")]
+#[cfg(feature = "record")]
 pub(super) fn recalculate(
     table: &SettlementTable<'_>,
     position: (TileType, u8, u16),

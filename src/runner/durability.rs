@@ -1,12 +1,12 @@
-use super::{CommittedRecord, RecordWriter, StoreError, StorePosition};
+use super::{CommittedLog, LogWriter, StoreError, StorePosition};
 
 pub(super) fn conflict(detail: &str) -> StoreError {
     StoreError::Conflict(detail.into())
 }
 
-pub(super) async fn read<W: RecordWriter>(
+pub(super) async fn read<W: LogWriter>(
     writer: &W, attempts: usize,
-) -> Result<CommittedRecord, StoreError> {
+) -> Result<CommittedLog, StoreError> {
     for attempt in 1..=attempts {
         match writer.read_committed().await {
             Ok(record) if record.position.byte_len() == record.bytes.len() => return Ok(record),
@@ -25,7 +25,7 @@ pub(super) enum Tail {
 }
 
 pub(super) fn inspect_append(
-    actual: &CommittedRecord, expected: StorePosition, bytes: &[u8],
+    actual: &CommittedLog, expected: StorePosition, bytes: &[u8],
 ) -> Result<Tail, StoreError> {
     if actual.position == expected {
         return Ok(Tail::Missing);
@@ -44,7 +44,7 @@ pub(super) struct Journal<W> {
     pub attempts: usize,
 }
 
-impl<W: RecordWriter> Journal<W> {
+impl<W: LogWriter> Journal<W> {
     pub async fn append(&mut self, bytes: &[u8]) -> Result<(), StoreError> {
         let expected = self.position;
         let next = expected.after_append(bytes.len())?;
@@ -76,7 +76,7 @@ impl<W: RecordWriter> Journal<W> {
     /// Runs only after acquiring a new writer generation and verifying a recoverable prefix;
     /// succeeds idempotently even if a prior truncation receipt was lost.
     pub async fn repair_tail(
-        &mut self, original: &CommittedRecord, valid_bytes: usize,
+        &mut self, original: &CommittedLog, valid_bytes: usize,
     ) -> Result<(), StoreError> {
         let expected = original.position;
         let prefix = original.bytes.get(..valid_bytes).ok_or_else(|| conflict("invalid recovery boundary"))?;

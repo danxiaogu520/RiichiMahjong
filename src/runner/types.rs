@@ -8,8 +8,8 @@ use tokio::sync::mpsc;
 
 use crate::core::{Action, Response, Seat, SeatMap};
 use crate::engine::{ChoiceOptions, Engine, NextStep, SubmitStatus, WindowId};
-use crate::record::{
-    MessageId, RecordError, SeatCursor, SeatHistoryUpdate, SeatObservation, SeatVisibleChange,
+use crate::engine_log::{
+    MessageId, LogError, SeatCursor, SeatHistoryUpdate, SeatObservation, SeatVisibleChange,
 };
 use crate::rules::RulesError;
 
@@ -57,7 +57,7 @@ pub enum RunnerError {
     InvalidConfig(&'static str),
     InvalidRules(RulesError),
     InvalidSeat(Seat),
-    Record(RecordError),
+    Log(LogError),
     Store(StoreError),
     Unconfirmed { message_id: MessageId, cause: Box<RunnerError> },
     MessageIdsExhausted,
@@ -73,7 +73,7 @@ impl fmt::Display for RunnerError {
             Self::InvalidConfig(detail) => f.write_str(detail),
             Self::InvalidRules(e) => write!(f, "invalid game rules: {e}"),
             Self::InvalidSeat(seat) => write!(f, "seat {seat:?} is inactive in this game mode"),
-            Self::Record(e) => write!(f, "record error: {e}"),
+            Self::Log(e) => write!(f, "record error: {e}"),
             Self::Store(e) => write!(f, "store error: {e}"),
             Self::Unconfirmed { message_id, cause } => {
                 write!(f, "message {} has no confirmed receipt: {cause}", message_id.raw())
@@ -88,7 +88,7 @@ impl Error for RunnerError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::InvalidRules(e) => Some(e),
-            Self::Record(e) => Some(e),
+            Self::Log(e) => Some(e),
             Self::Store(e) => Some(e),
             Self::Unconfirmed { cause, .. } => Some(cause.as_ref()),
             _ => None,
@@ -96,8 +96,8 @@ impl Error for RunnerError {
     }
 }
 
-impl From<RecordError> for RunnerError {
-    fn from(e: RecordError) -> Self { Self::Record(e) }
+impl From<LogError> for RunnerError {
+    fn from(e: LogError) -> Self { Self::Log(e) }
 }
 
 impl From<StoreError> for RunnerError {

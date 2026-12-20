@@ -8,9 +8,9 @@ use tokio::time::timeout;
 use super::*;
 use crate::core::{Action, GameMode, Response, Seat, SeatMap, TileType, Wall};
 use crate::engine::{Choice, GameChange, GameMessage, NextStep, SubmitStatus, WindowId};
-use crate::record::{
-    decode_jsonl, decode_line, encode_jsonl, encode_line, GameEvent, GameRecord,
-    MessageId, RecordLine, SeatCursor, SeatDecision, SeatStage,
+use crate::engine_log::{
+    decode_jsonl, decode_line, encode_jsonl, encode_line, LogEntry, EngineLog,
+    MessageId, LogLine, SeatCursor, SeatDecision, SeatStage,
 };
 use crate::rules::{GameConfig, GameLength, RonClaims, Tobi};
 
@@ -32,7 +32,7 @@ fn config() -> RunnerConfig {
     RunnerConfig { command_capacity: 8, subscriber_capacity: 8, storage_attempts: 2 }
 }
 
-fn record(store: &MemoryRecordStore) -> GameRecord {
+fn record(store: &MemoryLogStore) -> EngineLog {
     decode_jsonl(store.snapshot().unwrap().bytes).unwrap()
 }
 
@@ -111,7 +111,7 @@ fn input(window_id: WindowId) -> GameMessage {
 
 #[tokio::test]
 async fn lifecycle_and_projected_history_match_the_archive() {
-    let store = MemoryRecordStore::new();
+    let store = MemoryLogStore::new();
     let runner = Runner::start(rules(), store.clone()).await.unwrap();
     let h = runner.handle();
     let request = h.current_request().await.unwrap();
@@ -155,7 +155,7 @@ async fn lifecycle_and_projected_history_match_the_archive() {
 
 #[tokio::test]
 async fn genuine_window_42_restores_only_the_remaining_seat_and_the_last_settlement() {
-    let store = MemoryRecordStore::new();
+    let store = MemoryLogStore::new();
     let mut game_rules = rules();
     game_rules.play.abortive_draw.triple_ron = true;
     game_rules.play.abortive_draw.kyuushu_kyuuhai = true;
@@ -217,16 +217,29 @@ async fn genuine_window_42_restores_only_the_remaining_seat_and_the_last_settlem
 }
 
 #[tokio::test]
+async fn unsupported_header_prevents_tail_repair() {
+    let header = encode_jsonl(&EngineLog::new(rules())).unwrap()
+        .replace("\"format_version\":1", "\"format_version\":2");
+    let store = MemoryLogStore::from_bytes(format!("{header}{{\"event\":").into_bytes());
+    let before = store.snapshot().unwrap();
+    assert!(matches!(
+        Runner::recover(store.clone()).await,
+        Err(RunnerError::Log(crate::engine_log::LogError::UnsupportedFormatVersion { version: 2 }))
+    ));
+    assert_eq!(store.snapshot().unwrap(), before);
+}
+
+#[tokio::test]
 async fn restart_finishes_a_receipt_once_and_repairs_only_a_torn_tail() {
-    let game = GameRecord::new(rules());
+    let game = EngineLog::new(rules());
     let header = encode_jsonl(&game).unwrap();
     let msg = input(WindowId::new(1));
-    let received = encode_line(&RecordLine::Event(GameEvent::MessageReceived {
+    let received = encode_line(&LogLine::Event(LogEntry::MessageReceived {
         message_id: MessageId::new(1), message: msg,
     })).unwrap();
     for ending in ["", "\n", "\n{\"event\":{\"message_pro"] {
         let image = format!("{header}{}{ending}", received.trim_end_matches('\n'));
-        let store = MemoryRecordStore::from_bytes(image.into_bytes());
+        let store = MemoryLogStore::from_bytes(image.into_bytes());
         let runner = Runner::recover(store.clone()).await.unwrap();
         let valid = record(&store);
         assert_eq!(valid.events.len(), 2);
@@ -240,14 +253,14 @@ async fn restart_finishes_a_receipt_once_and_repairs_only_a_torn_tail() {
         assert_eq!(store.snapshot().unwrap().position, position);
     }
     let damaged = format!("{header}{{broken\n{received}").into_bytes();
-    let store = MemoryRecordStore::from_bytes(damaged.clone());
-    assert!(matches!(Runner::recover(store.clone()).await, Err(RunnerError::Record(_))));
+    let store = MemoryLogStore::from_bytes(damaged.clone());
+    assert!(matches!(Runner::recover(store.clone()).await, Err(RunnerError::Log(_))));
     assert_eq!(store.snapshot().unwrap().bytes, damaged);
 }
 
 #[tokio::test]
 async fn slow_watch_is_disconnected_after_its_contiguous_prefix() {
-    let store = MemoryRecordStore::new();
+    let store = MemoryLogStore::new();
     let runner = Runner::start_with_config(rules(), store.clone(), RunnerConfig {
         subscriber_capacity: 1, ..config()
     }).await.unwrap();
@@ -297,7 +310,7 @@ struct Script {
 
 #[derive(Clone, Default)]
 struct FaultStore {
-    memory: MemoryRecordStore,
+    memory: MemoryLogStore,
     script: Arc<Mutex<Script>>,
 }
 
@@ -313,11 +326,11 @@ impl FaultStore {
 }
 
 struct FaultWriter {
-    inner: MemoryRecordWriter,
+    inner: MemoryLogWriter,
     script: Arc<Mutex<Script>>,
 }
 
-impl RecordStore for FaultStore {
+impl LogStore for FaultStore {
     type Writer = FaultWriter;
 
     async fn create_exclusive(&self, header: &[u8]) -> Result<(Self::Writer, StorePosition), StoreError> {
@@ -330,8 +343,8 @@ impl RecordStore for FaultStore {
     }
 }
 
-impl RecordWriter for FaultWriter {
-    async fn read_committed(&self) -> Result<CommittedRecord, StoreError> {
+impl LogWriter for FaultWriter {
+    async fn read_committed(&self) -> Result<CommittedLog, StoreError> {
         {
             let mut s = self.script.lock().unwrap();
             s.reads += 1;
@@ -345,8 +358,8 @@ impl RecordWriter for FaultWriter {
 
     async fn append_at(&self, pos: StorePosition, bytes: &[u8]) -> Result<StorePosition, StoreError> {
         let part = match decode_line(bytes) {
-            Ok(RecordLine::Event(GameEvent::MessageReceived { .. })) => Part::Received,
-            Ok(RecordLine::Event(GameEvent::MessageProcessed { .. })) => Part::Processed,
+            Ok(LogLine::Event(LogEntry::MessageReceived { .. })) => Part::Received,
+            Ok(LogLine::Event(LogEntry::MessageProcessed { .. })) => Part::Processed,
             _ => return self.inner.append_at(pos, bytes).await,
         };
         let fault = {
@@ -535,7 +548,7 @@ async fn conflicts_fencing_and_graceful_shutdown() {
         assert_eq!(h.current_request().await.unwrap_err(), RunnerError::Closed);
     }
 
-    let store = MemoryRecordStore::new();
+    let store = MemoryLogStore::new();
     let old = Runner::start(rules(), store.clone()).await.unwrap();
     let fresh = Runner::recover(store.clone()).await.unwrap();
     let err = old.handle().submit(input(WindowId::new(1))).await.unwrap_err();
@@ -549,13 +562,13 @@ async fn conflicts_fencing_and_graceful_shutdown() {
     fresh.join().await.unwrap();
     assert_eq!(store.snapshot().unwrap(), bytes);
     assert!(!record(&store).events.iter().any(|e| matches!(e,
-        GameEvent::MessageProcessed { changes, .. } if changes.iter().any(|c| matches!(c, GameChange::GameEnded { .. }))
+        LogEntry::MessageProcessed { changes, .. } if changes.iter().any(|c| matches!(c, GameChange::GameEnded { .. }))
     )));
 }
 
 #[tokio::test]
 async fn simultaneous_clients_get_distinct_contiguous_receipts() {
-    let store = MemoryRecordStore::new();
+    let store = MemoryLogStore::new();
     let runner = Runner::start(rules(), store.clone()).await.unwrap();
     let h = runner.handle();
     let mut jobs = Vec::new();
@@ -578,7 +591,7 @@ async fn simultaneous_clients_get_distinct_contiguous_receipts() {
 
 #[tokio::test]
 async fn exclusive_create_and_truncation_fences_prevent_aba() {
-    let store = MemoryRecordStore::new();
+    let store = MemoryLogStore::new();
     let (first, header) = store.create_exclusive(b"header\n").await.unwrap();
     assert!(matches!(store.create_exclusive(b"other\n").await, Err(StoreError::AlreadyExists)));
     let tail = first.append_at(header, b"old").await.unwrap();
@@ -600,7 +613,7 @@ async fn exclusive_create_and_truncation_fences_prevent_aba() {
 #[tokio::test]
 async fn all_shutdown_callers_wait_for_release_and_queue_drain() {
     // 单线程执行器让两个 shutdown 及一个查询在 actor 下次被调度前确定入队。
-    let store = MemoryRecordStore::new();
+    let store = MemoryLogStore::new();
     let runner = Runner::start(rules(), &store).await.unwrap();
     let handle = runner.handle();
     let mut seat = handle.watch(EAST).await.unwrap();
@@ -646,7 +659,7 @@ async fn contradictory_cas_results_stop_on_the_first_attempt() {
     use super::durability::Journal;
 
     struct Writer {
-        record: CommittedRecord,
+        record: CommittedLog,
         attempts: AtomicUsize,
     }
     impl Writer {
@@ -655,8 +668,8 @@ async fn contradictory_cas_results_stop_on_the_first_attempt() {
             StoreError::PositionMismatch { expected, actual: StorePosition::new(77, 77) }
         }
     }
-    impl RecordWriter for Writer {
-        async fn read_committed(&self) -> Result<CommittedRecord, StoreError> {
+    impl LogWriter for Writer {
+        async fn read_committed(&self) -> Result<CommittedLog, StoreError> {
             Ok(self.record.clone())
         }
         async fn append_at(&self, pos: StorePosition, _: &[u8]) -> Result<StorePosition, StoreError> {
@@ -666,7 +679,7 @@ async fn contradictory_cas_results_stop_on_the_first_attempt() {
             Err(self.mismatch(pos))
         }
     }
-    let original = CommittedRecord { position: StorePosition::new(3, 9), bytes: b"a\n{".to_vec() };
+    let original = CommittedLog { position: StorePosition::new(3, 9), bytes: b"a\n{".to_vec() };
     for truncate in [false, true] {
         let writer = Writer { record: original.clone(), attempts: AtomicUsize::new(0) };
         let mut journal = Journal { writer, position: original.position, attempts: 5 };
@@ -683,7 +696,7 @@ async fn contradictory_cas_results_stop_on_the_first_attempt() {
 
 #[tokio::test]
 async fn invalid_config_and_rules_do_not_create_a_record() {
-    let store = MemoryRecordStore::new();
+    let store = MemoryLogStore::new();
     assert!(matches!(Runner::start_with_config(rules(), store.clone(), RunnerConfig {
         subscriber_capacity: 0, ..config()
     }).await, Err(RunnerError::InvalidConfig(_))));
@@ -730,7 +743,7 @@ async fn sanma_runner_rejects_north_watch_and_recovers_kita_response() {
     let mut game_config = GameConfig::majsoul(GameMode::ThreePlayer, GameLength::Hanchan);
     game_config.starting_points = 1000;
     game_config.end.tobi = Tobi::BelowZero;
-    let store = MemoryRecordStore::new();
+    let store = MemoryLogStore::new();
     let runner = Runner::start(game_config, store.clone()).await.unwrap();
     let h = runner.handle();
 

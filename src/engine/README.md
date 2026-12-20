@@ -311,14 +311,14 @@ Before leaving `Action` or `Response`, the engine computes `reason + result` whi
 | `legality` | Combines the shared `LegalityTable`, rules, and theoretical hand analysis to generate legal choices, handling furiten, kuikae, riichi, mode-aware `TileSet` tenpai checks, kan/kita legality, and semantic deduplication (`deduplicate_actions` / `deduplicate_responses`). |
 | `settlement` | Builds `EndReason` and `EndResult` (including `revealed_hands`), computes payments and riichi-stick payouts, and determines round continuation or match end. |
 | `query` | Waiting and option views (`next_step`, `try_next_step`, `options`), plus observer-scoped `visible_tiles` and `remaining_invisible`. |
-| `tracker` | Wall-less event-driven `EventTracker`, consuming `GameChange`, `SeatVisibleChange` (with the `record` feature), and `mjai::Event` (with the `mjai` feature), providing client/AI state tracking (`riichi_sticks()`, `points()`, etc.), tile-count conservation validation (`<= 4` copies per type), shanten/wait queries, `remaining_invisible`, and legal-action queries. |
+| `tracker` | Wall-less event-driven `EventTracker`, consuming `GameChange`, `SeatVisibleChange` (with the `record` feature), and `record::Event` (with the `record` feature), providing client/AI state tracking (`riichi_sticks()`, `points()`, etc.), tile-count conservation validation (`<= 4` copies per type), shanten/wait queries, `remaining_invisible`, and legal-action queries. |
 | `change` | Ordered `GameChange` diffs emitted per submission; see [record/README.md](../record/README.md) Section 3 for the full definition. |
 
 `query` deduplicates physical `Tile`s visible to the observing seat before aggregating counts by `TileType` (for `remaining_invisible`). A called discard appears in both the discard river and the caller's melds, yet is deducted only once. Opponents' concealed hands and unrevealed indicators are excluded from an observer's visible tile counts.
 
 ## 8. Tracking observed games
 
-Use `EventTracker::new(config)` for a full replay or `EventTracker::for_seat(config, seat)` for one observer. Apply the changes in order and query after each batch. Native changes, single-seat projections and MJAI events share the transitions in [tracker/apply.rs](tracker/apply.rs). The [MJAI adapter](tracker/mjai_adapter.rs) resolves physical copies, handles a dealer starting with fourteen tiles, and infers missed wins from subsequent draws or calls. Native and projected feeds carry explicit furiten changes.
+Use `EventTracker::new(config)` for a full replay or `EventTracker::for_seat(config, seat)` for one observer. Apply the changes in order and query after each batch. Native changes, single-seat projections and typed observations share the transitions in [tracker/apply.rs](tracker/apply.rs). The [observation adapter](tracker/observed.rs) resolves physical copies, handles a dealer starting with fourteen tiles, and infers missed wins from subsequent draws or calls. Native and projected feeds carry explicit furiten changes.
 
 Both drivers use `LegalityTable`, `SeatHandView` and `Offer` for action and response generation. The engine can preview indicators from the wall. The tracker can use only revealed indicators. Pending kan and kita declarations count as visible during the robbing window.
 
@@ -335,3 +335,7 @@ The tracker keeps a four-bit mask for each tile type in its physical tile pool. 
 | `Locked { window_id, response }` | The seat has already submitted its response. |
 
 Only native and projected events report locks. A single-seat tracker retains only its own lock. MJAI does not supply private window state. The authoritative window ID and submission status come from the engine or seat observation.
+
+## Player views
+
+Both `Engine::view_for` and `EventTracker::view_for` return [PlayerView](view.rs). The view owns public information and the selected seat’s private information. A seat-scoped tracker rejects a different observer. Treat `LegalOptions::Unknown` as insufficient evidence. Submit only against a live engine or runner window.

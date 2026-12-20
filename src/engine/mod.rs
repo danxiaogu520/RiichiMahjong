@@ -15,6 +15,8 @@ mod query;
 mod settlement;
 mod state;
 mod tracker;
+mod view;
+pub use view::{PlayerView, PublicPlayer, VisibleRound, VisibleTurn, LegalOptions};
 mod window;
 
 pub use change::{DiscardRef, GameChange};
@@ -34,7 +36,7 @@ pub use state::{
     RoundContinuation, RoundPlay, RoundState, RoundView, SeatRanking, SnapshotError, StepResult,
     SubmitStatus, TransferReason, WindowId, WinnerDetails,
 };
-#[cfg(feature = "replay")]
+#[cfg(feature = "record")]
 pub(crate) use tracker::TrackedAgariError;
 pub use tracker::{
     EventTracker, TrackedKan, TrackedPlayer, TrackedResponse, TrackedRound, TrackedTurn, TrackerError,

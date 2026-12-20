@@ -6,11 +6,25 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Added
 
+- Use `record::Record` for complete games, partial observations and live
+  seat streams. Query `view_at` for a prefix or `view_for` for the current
+  player view. The three synchronous Rust bots consume the same `PlayerView`.
+
 - `EventTracker::response_status` distinguishes hidden hands, ineligible seats,
   pending choices and observed locks. `legal_responses` still returns rule-level
   choices regardless of locks.
 
 ### Changed
+
+- **Breaking**. Enable `import` and use `import::parse` for external logs.
+  Reimport original files to replace saved `Replay` values. MJAI JSONL
+  import and export live under `import::mjai`.
+- **Breaking**. Move command persistence from `record::GameRecord` to
+  `engine_log::EngineLog`. Use `to_record()` for analysis and
+  `verify_replay()` for recovery. Runner stores implement `LogStore` and
+  `LogWriter`. Log codecs require an explicit format version. Re-encode
+  unversioned logs with the previous reader before upgrading. Rename the
+  archive field `record` to `log` and recompute semantic fingerprints.
 
 - Breaking change. `engine::next_step` now returns the same `Option<NextStep>`
   as `try_next_step`. `Engine::next` still returns `NextStep`.
@@ -19,7 +33,7 @@ This file tracks user-facing changes to `riichi-mahjong`.
 - `RoundState::dealer`, `RoundState::seat_wind`, `RoundView::player`,
   `ResponseSource::agari_method`, `agari_context` and `action_window` now
   return `Option` so callers can handle invalid round numbers or inactive seats.
-- `record::project_state` returns `Result<SeatObservation, RecordError>`.
+- `engine_log::project_state` returns `Result<SeatObservation, LogError>`.
   `project_changes` returns an empty batch if a round starts without a hand
   for the observer.
 
@@ -33,11 +47,14 @@ This file tracks user-facing changes to `riichi-mahjong`.
 - Replay audits flag illegal calls and ron when a known hand has no legal
   response.
 
-- Native `Replay` conversions now retain the original rules through JSON
-  round trips. Default audits use those rules unless the caller overrides them.
-  **Breaking change** for Rust callers using `Replay` struct literals. Add
-  `config: None` to retain preset inference or `config: Some(config)` to
-  supply exact rules. Older replay JSON remains readable.
+- Native timelines retain the original rules through JSON round trips.
+  Audits use those rules unless the caller supplies an override.
+
+### Removed
+
+- The built-in Mortal process adapter and the `mortal`, `mjai` and `replay`
+  features. Applications now manage external models and pass the current
+  seat's view to decision policies.
 
 ## [0.1.0](https://github.com/danxiaogu520/RiichiMahjong/releases/tag/v0.1.0) - 2026-12-04
 

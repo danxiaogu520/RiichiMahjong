@@ -65,7 +65,7 @@ impl VisibleTiles {
         self.0[tile.tile_type().index()] |= 1 << tile.copy_index();
     }
 
-    #[cfg(feature = "mjai")]
+    #[cfg(feature = "record")]
     pub fn contains(&self, tile: Tile) -> bool {
         self.0[tile.tile_type().index()] & (1 << tile.copy_index()) != 0
     }

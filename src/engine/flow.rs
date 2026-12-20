@@ -797,7 +797,7 @@ mod tests {
     #[cfg(feature = "record")]
     #[test]
     fn majsoul_dealer_sees_fourteen_opening_tiles_and_discards_tedashi() {
-        use crate::record::{project_state, SeatStage};
+        use crate::engine_log::{project_state, SeatStage};
         use crate::rules::DealerOpening;
 
         for (mode, fresh_wall) in [

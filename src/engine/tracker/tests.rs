@@ -3,10 +3,10 @@ use super::*;
 use crate::core::Action;
 #[cfg(feature = "record")]
 use crate::engine::{Choice, ChoiceOptions, Engine, GameMessage, NextStep};
-#[cfg(feature = "mjai")]
-use crate::mjai::Event;
 #[cfg(feature = "record")]
-use crate::record::project_changes;
+use crate::engine_log::project_changes;
+#[cfg(feature = "record")]
+use crate::record::{Event, TileFace};
 use crate::rules::GameLength;
 
 #[cfg(feature = "record")]
@@ -85,33 +85,34 @@ fn seat_tracker_matches_engine_options_and_shanten_without_a_wall() {
     }
 }
 
-#[cfg(feature = "mjai")]
+#[cfg(feature = "record")]
 #[test]
-fn mjai_tracker_detects_fifth_tile_copy_violation() {
-    let config = GameConfig::tenhou(GameMode::FourPlayer, GameLength::Tonpuu);
+fn observations_reject_a_fifth_copy() {
+    let mode = GameMode::FourPlayer;
+    let config = GameConfig::tenhou(mode, GameLength::Tonpuu);
     let mut tracker = EventTracker::new(config).unwrap();
+    let tile = TileFace { copy:None,
+        kind: TileType::MAN_1,
+        red: false,
+    };
+    let mut hands = SeatMap::from_fn(mode, |_| vec![None; 13]);
+    hands[Seat::EAST][..3].fill(Some(tile));
     tracker
-        .apply_mjai_event(&Event::StartKyoku {
-            bakaze: "E".into(),
-            dora_marker: "1m".into(),
+        .apply_observation(&Event::RoundStarted {
+            round_wind: TileType::EAST,
+            indicator: tile,
             kyoku: 1,
             honba: 0,
-            kyotaku: 0,
-            oya: 0,
-            scores: vec![25000; 4],
-            tehais: vec![
-                vec!["1m".into(), "1m".into(), "1m".into()],
-                vec!["?".into(); 13],
-                vec!["?".into(); 13],
-                vec!["?".into(); 13],
-            ],
+            riichi_sticks: 0,
+            dealer: Seat::EAST,
+            points: SeatMap::filled(mode, 25000),
+            hands,
         })
         .unwrap();
-    // 1m 已出现 4 张（宝牌指示牌 1 张 + 东家 3 张），再摸第 5 张 1m 必须报错！
     let err = tracker
-        .apply_mjai_event(&Event::Tsumo {
-            actor: 0,
-            pai: "1m".into(),
+        .apply_observation(&Event::Draw {
+            seat: Seat::EAST,
+            tile: Some(tile),
         })
         .unwrap_err();
     assert_eq!(err, TrackerError::TileExhausted(TileType::MAN_1));

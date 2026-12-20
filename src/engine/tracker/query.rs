@@ -145,7 +145,7 @@ impl EventTracker {
         ))
     }
 
-    pub(super) fn deals_initial_fourteen(
+    pub(crate) fn deals_initial_fourteen(
         &self,
         round: &TrackedRound,
         seat: Seat,
@@ -171,7 +171,7 @@ impl EventTracker {
         Some(self.seat_response(round, seat, self.offer(round)?)?.options)
     }
 
-    /// Includes observed locks. MJAI streams do not report private locks.
+    /// Includes observed locks. Observed streams do not report private locks.
     pub fn response_status(&self, seat: Seat) -> TrackedResponse {
         let Some(round) = &self.round else {
             return TrackedResponse::NotApplicable;
@@ -182,6 +182,7 @@ impl EventTracker {
         if seat == offer.seat || !self.mode().contains_seat(seat) {
             return TrackedResponse::NotApplicable;
         }
+        if round.submitted[seat]{return TrackedResponse::NotApplicable;}
         if let Some((window_id, response)) = &round.locks[seat] {
             return TrackedResponse::Locked {
                 window_id: *window_id,

@@ -18,19 +18,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
       - name: Install stable Rust
         run: rustup toolchain install stable --profile minimal
       - name: Run full test suite
         run: cargo +stable test --all-features --locked
       - name: Run minimal core tests
         run: cargo +stable test --no-default-features --locked
+      - name: Replay imported games without a runner
+        run: cargo +stable test --no-default-features --features import --test player_view --locked
       - name: Check individual feature flags
         shell: bash
         run: |
-          for feat in record mjai replay runner mortal; do
+          for feat in record import runner; do
             cargo +stable check --all-targets --no-default-features --features "$feat" --locked
           done
 

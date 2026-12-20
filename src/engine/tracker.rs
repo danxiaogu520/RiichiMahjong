@@ -1,8 +1,8 @@
 //! Wall-less, event-driven table state tracker supporting both single-seat partial observation
 //! and omniscient replay tracking.
 //!
-//! Consumes native [`crate::engine::GameChange`], projected `record::SeatVisibleChange` (with the
-//! `record` feature), and external MJAI events (with the `mjai` feature), reusing the engine's
+//! Consumes native [`crate::engine::GameChange`], projected `engine_log::SeatVisibleChange` (with the
+//! `record` feature), and typed observations (with the `record` feature), reusing the engine's
 //! exact shanten, wait, furiten, and legal-choice rules.
 
 use std::error::Error;
@@ -16,18 +16,18 @@ use crate::rules::{GameConfig, RulesError};
 use tiles::TileCopyPool;
 
 mod apply;
-#[cfg(feature = "mjai")]
-mod mjai_adapter;
+#[cfg(feature = "record")]
+mod observed;
 mod native;
 #[cfg(feature = "record")]
 mod projected;
 mod query;
-#[cfg(feature = "replay")]
+#[cfg(feature = "record")]
 mod replay;
 mod tiles;
-#[cfg(feature = "replay")]
+#[cfg(feature = "record")]
 pub(crate) use replay::TrackedAgariError;
-#[cfg(all(test, any(feature = "record", feature = "mjai")))]
+#[cfg(all(test, feature = "record"))]
 mod tests;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +64,7 @@ impl Error for TrackerError {
 }
 
 /// Public or pending kan proposal unifying omniscient [`KanProposal`], projected `SeatKan`,
-/// and MJAI ankan/kakan events.
+/// and observed kan events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrackedKan {
     Ankan {
@@ -110,6 +110,8 @@ impl From<KanProposal> for TrackedKan {
 pub struct TrackedPlayer {
     /// Known sorted concealed hand (excluding any tile just drawn on the current turn); `None` when hidden.
     pub hand: Option<Hand>,
+    /// Known subset when a full hand is unavailable. Never includes the current draw.
+    pub partial: Vec<Tile>,
     /// Total concealed tile count (including any tile just drawn on the current turn).
     pub concealed_count: usize,
     pub melds: Melds,
@@ -141,7 +143,7 @@ pub enum TrackedTurn {
     OfferedKan {
         seat: Seat,
         proposal: TrackedKan,
-        /// Native `KanDeclared` has not committed the meld yet; MJAI `Ankan`/`Kakan` already has.
+        /// Native `KanDeclared` has not committed the meld yet; observed kan events commit it immediately.
         committed: bool,
     },
     OfferedKita {
@@ -163,14 +165,18 @@ pub struct TrackedRound {
     pub live_remaining: usize,
     pub rinshan_remaining: usize,
     pub turn: TrackedTurn,
+    /// A result may arrive before a separate round-end message.
+    pub(crate) settlement_started: bool,
+    pub(crate) missing_payment: bool,
     pub opening_uninterrupted: bool,
+    submitted: SeatMap<bool>,
     locks: SeatMap<Option<(WindowId, Response)>>,
-    pending_draw: Option<Tile>,
+    pub(super) pending_draw: Option<Tile>,
     pending_riichi_declaration: Option<(Seat, usize)>,
     pending_rinshan_seat: Option<Seat>,
     rinshan_pao: Option<Seat>,
     suukantsu_pao: SeatMap<Option<Seat>>,
-    // MJAI 把杠或拔北的宣言和成立合为一条。抢和仍按成立前的一发状态计分。
+    // 观测事件把杠或拔北的宣言和成立合为一条。抢和仍按成立前的一发状态计分。
     pre_commit_riichi: Option<SeatMap<RiichiState>>,
 }
 
