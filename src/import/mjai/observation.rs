@@ -1,4 +1,4 @@
-use super::{self as mjai, Event};
+use super::{Event, is_hidden_tile, parse_tile};
 use crate::core::{GameMode, TileType};
 use crate::engine::{EventTracker, TrackerError};
 use crate::import::{util, ReplayError};
@@ -14,7 +14,7 @@ pub(crate) fn wind_from_mjai(name: &str) -> Result<TileType, ReplayError> {
 }
 
 pub(super) fn face(name: &str) -> Result<TileFace, ReplayError> {
-    mjai::parse_tile(name)
+    parse_tile(name)
         .map(|(kind, red)| TileFace {
             copy: None,
             kind,
@@ -23,7 +23,7 @@ pub(super) fn face(name: &str) -> Result<TileFace, ReplayError> {
         .ok_or_else(|| ReplayError::InvalidTile(name.into()))
 }
 fn optional(name: &str) -> Result<Option<TileFace>, ReplayError> {
-    if mjai::is_hidden_tile(name) {
+    if is_hidden_tile(name) {
         Ok(None)
     } else {
         face(name).map(Some)
