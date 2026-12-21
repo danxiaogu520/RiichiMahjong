@@ -1,8 +1,9 @@
+mod calls;
 mod defense;
 mod lookahead;
 mod value;
 use super::EfficiencyBot;
-use crate::core::{Action, Tile};
+use crate::core::{Action, Response, Tile};
 use crate::engine::{Choice, LegalOptions, PlayerView};
 
 /// Switches for independent policy comparisons.
@@ -12,6 +13,8 @@ pub struct StrategyConfig {
     pub riichi: bool,
     /// Extract North only when the policy would otherwise discard that copy.
     pub kita: bool,
+    /// Open only for a supported yaku path, or take a shape-preserving kan.
+    pub calls: bool,
     /// Explore both effective draws and shape improvements over two draws.
     pub lookahead: bool,
     /// Re-evaluate tenpai discards for furiten, yaku and base points.
@@ -24,6 +27,7 @@ impl Default for StrategyConfig {
         Self {
             riichi: true,
             kita: true,
+            calls: true,
             lookahead: false,
             hand_value: true,
             defense: true,
@@ -63,7 +67,21 @@ impl StrategyBot {
                         return Some(Choice::Action(Action::Discard(safe)));
                     }
                 }
+                if self.config.calls {
+                    if let Some(kan) = calls::kan(view, actions, discard) {
+                        return Some(Choice::Action(kan));
+                    }
+                }
                 Some(Choice::Action(self.declare(actions, discard, riichi)))
+            }
+            (LegalOptions::Responses(options), Choice::Response(Response::Pass))
+                if self.config.calls =>
+            {
+                Some(
+                    calls::response(view, options)
+                        .map(Choice::Response)
+                        .unwrap_or(baseline),
+                )
             }
             _ => Some(baseline),
         }
