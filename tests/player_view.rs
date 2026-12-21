@@ -6,6 +6,69 @@ use riichi_mahjong::{
 };
 
 #[test]
+fn efficiency_bot_keeps_red_fives_and_counts_discards_as_visible() {
+    use riichi_mahjong::core::{Action, Hand, SeatMap, TileType};
+    use riichi_mahjong::engine::{GameChange, RiichiSticks};
+
+    let mode = GameMode::ThreePlayer;
+    let config = GameConfig::majsoul(mode, GameLength::Tonpuu);
+    let mut tracker = EventTracker::for_seat(config, Seat::EAST).unwrap();
+    assert!(tracker
+        .view_for(Seat::EAST)
+        .unwrap()
+        .remaining_invisible()
+        .is_none());
+    let mut initial_hands = SeatMap::from_fn(mode, |_| Hand::default());
+    initial_hands[Seat::EAST] = "123456p123789s0p".parse().unwrap();
+    tracker
+        .apply_game_change(&GameChange::RoundStarted {
+            round_wind: TileType::EAST,
+            kyoku: 1,
+            honba: 0,
+            points: SeatMap::filled(mode, 35000),
+            riichi_sticks: RiichiSticks::ZERO,
+            initial_hands,
+            initial_dora_indicator: TileType::NORTH.with_copy(0).unwrap(),
+        })
+        .unwrap();
+    let red = TileType::PIN_5.with_copy(0).unwrap();
+    let normal = TileType::PIN_5.with_copy(1).unwrap();
+    tracker
+        .apply_game_change(&GameChange::TileDrawn {
+            seat: Seat::EAST,
+            tile: normal,
+            rinshan: false,
+        })
+        .unwrap();
+    let mut view = tracker.view_for(Seat::EAST).unwrap();
+    assert_eq!(
+        EfficiencyBot.choose(&view),
+        Some(Choice::Action(Action::Tsumo))
+    );
+    let unseen = view.remaining_invisible().unwrap();
+    assert_eq!(&unseen[1..8], &[0; 7]);
+    assert_eq!(unseen[TileType::PIN_5.index()], 1);
+    let after = view
+        .discard_analysis()
+        .unwrap()
+        .after_discard(TileType::PIN_5)
+        .unwrap();
+    assert_eq!(
+        after
+            .remaining_ukeire(&unseen)
+            .find(|(k, _)| *k == TileType::PIN_5),
+        Some((TileType::PIN_5, 1))
+    );
+
+    // Limit the offers to two physically distinct copies of the same type.
+    view.options = LegalOptions::Actions(vec![Action::Discard(red), Action::Discard(normal)]);
+    assert_eq!(
+        EfficiencyBot.choose(&view),
+        Some(Choice::Action(Action::Discard(normal)))
+    );
+}
+
+#[test]
 fn native_views_and_bots_use_only_offered_choices() {
     for mode in [GameMode::ThreePlayer, GameMode::FourPlayer] {
         let config = GameConfig::majsoul(mode, GameLength::Tonpuu);
@@ -108,6 +171,67 @@ fn running_native_and_projected_records_share_the_live_view() {
 
 #[cfg(feature = "import")]
 #[test]
+fn post_pon_discard_counts_the_called_tile_once_and_the_indicator_as_seen() {
+    use riichi_mahjong::core::{Action, TileType};
+    use riichi_mahjong::import;
+    use serde_json::json;
+
+    let hidden = vec!["?"; 13];
+    let log = [
+        json!({
+            "type": "start_kyoku", "bakaze": "E", "kyoku": 1, "honba": 0,
+            "kyotaku": 0, "oya": 0, "scores": vec![25000; 4], "dora_marker": "S",
+            "tehais": [hidden, ["5p","5p","1m","2m","3m","1s","2s","3s","7s","8s","9s","E","S"], hidden, hidden]
+        }),
+        json!({"type":"tsumo","actor":0,"pai":"?"}),
+        json!({"type":"dahai","actor":0,"pai":"5pr","tsumogiri":true}),
+        json!({"type":"pon","actor":1,"target":0,"pai":"5pr","consumed":["5p","5p"]}),
+    ].map(|event| event.to_string()).join("\n");
+    let view = import::parse(log.as_bytes())
+        .unwrap()
+        .view_for(Seat::SOUTH)
+        .unwrap();
+    let unseen = view.remaining_invisible().unwrap();
+    assert_eq!(unseen[TileType::PIN_5.index()], 1);
+    let analysis = view.discard_analysis().unwrap();
+    let east = analysis.after_discard(TileType::EAST).unwrap();
+    let south = analysis.after_discard(TileType::SOUTH).unwrap();
+    assert_eq!(east.remaining_ukeire_count(&unseen), 2);
+    assert_eq!(south.remaining_ukeire_count(&unseen), 3);
+    assert!(matches!(EfficiencyBot.choose(&view),
+        Some(Choice::Action(Action::Discard(tile))) if tile.tile_type() == TileType::SOUTH));
+}
+
+#[cfg(feature = "import")]
+#[test]
+fn efficiency_bot_uses_unseen_copies_in_a_tenhou_decision() {
+    use riichi_mahjong::core::{Action, TileType};
+    use riichi_mahjong::import;
+
+    let record = import::parse(include_bytes!("fixtures/replay/tenhou-four-player.json")).unwrap();
+    let view = record.view_at(110, Seat::NORTH).unwrap();
+    let analysis = view.discard_analysis().unwrap();
+    let unseen = view.remaining_invisible().unwrap();
+    let cut_three = analysis.after_discard(TileType::PIN_3).unwrap();
+    let cut_five = analysis.after_discard(TileType::PIN_5).unwrap();
+    assert_eq!((cut_three.shanten(), cut_five.shanten()), (0, 0));
+    assert_eq!(cut_three.theoretical_ukeire_count(), 9);
+    assert_eq!(cut_five.theoretical_ukeire_count(), 9);
+    assert_eq!(
+        cut_three.remaining_ukeire(&unseen).collect::<Vec<_>>(),
+        [(TileType::PIN_5, 2), (TileType::PIN_8, 1)]
+    );
+    assert_eq!(cut_three.remaining_ukeire_count(&unseen), 3);
+    assert_eq!(cut_five.remaining_ukeire_count(&unseen), 6);
+
+    let Some(Choice::Action(Action::Discard(tile))) = EfficiencyBot.choose(&view) else {
+        panic!("expected a discard");
+    };
+    assert_eq!(tile.tile_type(), TileType::PIN_5);
+}
+
+#[cfg(feature = "import")]
+#[test]
 fn all_fifty_source_rounds_replay_without_a_wall() {
     use riichi_mahjong::{
         import,
@@ -162,6 +286,10 @@ fn partial_hand_unknown_draw_and_eof_do_not_invent_information() {
     let east = record.view_for(Seat::EAST).unwrap();
     assert_eq!(east.options, LegalOptions::Unknown);
     assert!(EfficiencyBot.choose(&east).is_none());
+    assert!(east.discard_analysis().is_none());
+    let unseen = east.remaining_invisible().unwrap();
+    assert_eq!(unseen[riichi_mahjong::core::TileType::PIN_5.index()], 3);
+    assert_eq!(unseen[riichi_mahjong::core::TileType::SOU_1.index()], 3);
     let round = east.round.as_ref().unwrap();
     assert!(round.hand.is_none() && round.drawn.is_none());
     assert_eq!(round.partial.len(), 1);

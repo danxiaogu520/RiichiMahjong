@@ -85,6 +85,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+### Ukeire from a player's seat
+
+Use the same unseen counts for every candidate. Moving a tile from the hand to the river keeps it visible. Unseen tiles can also be in opponents' hands or the dead wall, so the count is an upper bound on copies in the live wall.
+
+```rust
+use riichi_mahjong::{core::Action, engine::{LegalOptions, PlayerView}};
+
+fn show_discards(view: &PlayerView) {
+    let (Some(analysis), Some(unseen), LegalOptions::Actions(actions)) =
+        (view.discard_analysis(), view.remaining_invisible(), &view.options)
+    else { return };
+
+    for (discard, after) in analysis.discards() {
+        if !actions.iter().any(|a| matches!(a, Action::Discard(t) if t.tile_type() == discard)) {
+            continue;
+        }
+        println!("discard {discard} -> {} shanten, {} unseen effective tiles",
+            after.shanten(), after.remaining_ukeire_count(&unseen));
+        for (kind, copies) in after.remaining_ukeire(&unseen) {
+            println!("  {kind} × {copies}");
+        }
+    }
+}
+```
+
 ### Winning-Hand Scoring (`agari_info`)
 
 ```rust
@@ -202,7 +227,7 @@ An engine record can supply both final points and placement scores through its e
 - [`engine_log`](src/engine_log/README.md) stores engine commands and results in `EngineLog`. Use `log.to_record()?` for playback and `log.verify_replay()?` for deterministic recovery. Both modules use the default `record` feature.
 - [`import`](https://docs.rs/riichi-mahjong/latest/riichi_mahjong/import/) *(feature `import`)*: Native Tenhou, Mahjong Soul, Riichi City, and MJAI parsers that write typed observations directly into records.
 - [`runner`](https://docs.rs/riichi-mahjong/latest/riichi_mahjong/runner/) *(feature `runner`)*: Tokio actor driver with fenced persistence traits (`LogStore` / `LogWriter`) and live seat update streams.
-- [`bot`](src/bot/mod.rs) offers seeded random play, draw discards, and discard selection by shanten and theoretical ukeire.
+- [`bot`](src/bot/mod.rs) offers seeded random play, draw discards, and discard selection by shanten and unseen effective copies, keeping red fives on ties.
 
 ## Minimum Supported Rust Version
 

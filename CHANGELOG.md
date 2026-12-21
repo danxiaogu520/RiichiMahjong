@@ -4,6 +4,17 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ## Unreleased
 
+### Added
+
+- Analyze unseen effective draws with `PlayerView::remaining_invisible`,
+  `PlayerView::discard_analysis`, `DrawAnalysis::remaining_ukeire` and
+  `DrawAnalysis::remaining_ukeire_count`.
+
+### Changed
+
+- `EfficiencyBot` now breaks shanten ties by unseen effective copies, then
+  prefers keeping red fives. Its choices can change for the same input view.
+
 ### Fixed
 
 - Preserve the player count in Mahjong Soul logs with missing hands and

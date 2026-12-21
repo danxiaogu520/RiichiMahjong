@@ -1,5 +1,7 @@
 //! Owned, observer-only snapshots for UI and decision policies. No wall or other hands.
+use super::query::VisibleTiles;
 use super::*;
+use crate::algorithm::{DiscardAnalysis, TileCounts};
 use crate::core::{
     Action, Discards, Hand, KitaTiles, Melds, Response, Seat, SeatMap, Tile, TileType,
 };
@@ -75,6 +77,62 @@ pub struct PlayerView {
     pub riichi_sticks: RiichiSticks,
     pub round: Option<VisibleRound>,
     pub options: LegalOptions,
+}
+
+impl PlayerView {
+    /// Unseen copies by [`TileType::index`], or `None` outside a round.
+    ///
+    /// Counts only information in this snapshot. Unseen copies can be in
+    /// opponents' hands, the live wall or the dead wall. Excluded types are zero.
+    /// Reuse this array for every candidate discard, since the discard stays visible.
+    pub fn remaining_invisible(&self) -> Option<[u8; 34]> {
+        let round = self.round.as_ref()?;
+        let mut seen = VisibleTiles::new();
+        for (seat, player) in round.players.iter() {
+            let hand = round.hand.as_ref().filter(|_| seat == self.observer);
+            seen.player(hand, &player.melds, &player.discards, &player.kita);
+        }
+        for &tile in round
+            .partial
+            .iter()
+            .chain(&round.drawn)
+            .chain(&round.dora_indicators)
+        {
+            seen.mark(tile);
+        }
+        // A declaration is public even before it appears in the melds or kita.
+        match round.turn {
+            VisibleTurn::Kan {
+                proposal: TrackedKan::Ankan { tiles },
+                ..
+            } => {
+                for tile in tiles {
+                    seen.mark(tile);
+                }
+            }
+            VisibleTurn::Kan {
+                proposal: TrackedKan::Kakan { tile, .. },
+                ..
+            }
+            | VisibleTurn::Kita { tile, .. } => seen.mark(tile),
+            _ => {}
+        }
+        Some(seen.remaining(self.config.mode.tile_set()))
+    }
+
+    /// Analyze the observer's complete hand on their action turn, including the draw.
+    /// The analysis covers all held types. Use `view.options` for legal discards.
+    pub fn discard_analysis(&self) -> Option<DiscardAnalysis> {
+        let round = self.round.as_ref()?;
+        if round.turn != VisibleTurn::Action(self.observer) {
+            return None;
+        }
+        let mut counts = TileCounts::from_hand(round.hand.as_ref()?)?;
+        if let Some(tile) = round.drawn {
+            counts.add(tile.tile_type())?;
+        }
+        DiscardAnalysis::new(&counts, self.config.mode.tile_set())
+    }
 }
 
 impl Engine {

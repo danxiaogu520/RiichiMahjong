@@ -61,6 +61,11 @@ fn declarations_are_public_before_replacement() {
                 })
                 .unwrap();
             assert_eq!(kita_tracker.remaining_invisible(north), Some(before - 1));
+            let view = kita_tracker.view_for(Seat::SOUTH).unwrap();
+            assert_eq!(
+                view.remaining_invisible().unwrap()[north.index()],
+                before - 1
+            );
         }
         tracker
             .apply_visible_change(&SeatVisibleChange::KanDeclared {
@@ -69,6 +74,8 @@ fn declarations_are_public_before_replacement() {
             })
             .unwrap();
         assert_eq!(tracker.remaining_invisible(kind), Some(0));
+        let view = tracker.view_for(Seat::SOUTH).unwrap();
+        assert_eq!(view.remaining_invisible().unwrap()[kind.index()], 0);
     }
 }
 
@@ -133,6 +140,16 @@ fn every_observer_agrees_at_each_decision() {
                 for &seat in mode.seats() {
                     let client = &clients[seat];
                     let unseen = remaining_invisible(engine.state(), seat).unwrap();
+                    assert_eq!(
+                        engine.view_for(seat).unwrap().remaining_invisible(),
+                        Some(unseen)
+                    );
+                    for tracker in [&all, client] {
+                        assert_eq!(
+                            tracker.view_for(seat).unwrap().remaining_invisible(),
+                            Some(unseen)
+                        );
+                    }
                     let counts = client.visible_counts().unwrap();
                     for kind in mode.tile_set().tile_types() {
                         assert_eq!(client.remaining_invisible(kind), Some(unseen[kind.index()]));

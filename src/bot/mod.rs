@@ -1,6 +1,5 @@
 //! Small synchronous policies for examples, tests and local games.
 //! All inputs are already seat-filtered. Policies never submit or mutate the game.
-use crate::algorithm::{DiscardAnalysis, TileCounts};
 use crate::core::{Action, Response};
 use crate::engine::{Choice, LegalOptions, PlayerView};
 use std::cmp::Reverse;
@@ -42,30 +41,36 @@ impl TsumogiriBot {
     }
 }
 
-/// Minimize shanten, then maximize theoretical ukeire, preserving red fives on ties.
+/// Minimize shanten, then maximize unseen effective copies, preserving red fives on ties.
 /// This baseline does not evaluate defense, scoring or voluntary calls.
 pub struct EfficiencyBot;
 impl EfficiencyBot {
     pub fn choose(&self, view: &PlayerView) -> Option<Choice> {
         simple(view, |actions| {
-            let round = view.round.as_ref()?;
-            let mut counts = TileCounts::from_hand(round.hand.as_ref()?)?;
-            if let Some(t) = round.drawn {
-                counts.add(t.tile_type())?;
-            }
-            let analysis = DiscardAnalysis::new(&counts, view.config.mode.tile_set())?;
+            let analysis = view.discard_analysis()?;
+            let unseen = view.remaining_invisible()?;
+            // Red and regular copies share a shape score but differ on ties.
+            let mut scores = [None; 34];
             actions
                 .iter()
                 .filter_map(|action| {
                     let Action::Discard(tile) = action else {
                         return None;
                     };
-                    let child = analysis.after_discard(tile.tile_type())?;
-                    let key = (
-                        child.shanten(),
-                        Reverse(child.theoretical_ukeire_count()),
-                        view.config.agari.aka_dora.is_aka(*tile),
-                    );
+                    let kind = tile.tile_type();
+                    let score = match scores[kind.index()] {
+                        Some(score) => score,
+                        None => {
+                            let child = analysis.after_discard(kind)?;
+                            let score = (
+                                child.shanten(),
+                                Reverse(child.remaining_ukeire_count(&unseen)),
+                            );
+                            scores[kind.index()] = Some(score);
+                            score
+                        }
+                    };
+                    let key = (score, view.config.agari.aka_dora.is_aka(*tile));
                     Some((key, action))
                 })
                 .min_by_key(|(key, _)| *key)

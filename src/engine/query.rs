@@ -99,6 +99,14 @@ impl VisibleTiles {
         })
     }
 
+    pub fn remaining(&self, tile_set: crate::core::TileSet) -> [u8; 34] {
+        let mut remaining = [0; 34];
+        for kind in tile_set.tile_types() {
+            remaining[kind.index()] = 4 - self.count(kind);
+        }
+        remaining
+    }
+
     pub fn counts(&self) -> [u8; 34] {
         self.0.map(|mask| mask.count_ones() as u8)
     }
@@ -162,12 +170,7 @@ pub fn remaining_invisible(state: &GameState, observer: Seat) -> Option<[u8; 34]
     if !view.mode().contains_seat(observer) {
         return None;
     }
-    let tile_set = view.mode().tile_set();
-    let counts = visible_set(&view, observer).counts();
-    Some(std::array::from_fn(|index| {
-        let kind = TileType::from_index(index as u8).expect("valid tile type index");
-        if tile_set.contains_type(kind) { 4 - counts[index] } else { 0 }
-    }))
+    Some(visible_set(&view, observer).remaining(view.mode().tile_set()))
 }
 
 #[cfg(test)]

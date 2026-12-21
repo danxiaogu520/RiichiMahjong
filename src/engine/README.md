@@ -339,3 +339,7 @@ Only native and projected events report locks. A single-seat tracker retains onl
 ## Player views
 
 Both `Engine::view_for` and `EventTracker::view_for` return [PlayerView](view.rs). The view owns public information and the selected seat’s private information. A seat-scoped tracker rejects a different observer. Treat `LegalOptions::Unknown` as insufficient evidence. Submit only against a live engine or runner window.
+
+`PlayerView::remaining_invisible()` counts unseen copies by tile type from the snapshot alone. It includes known partial tiles in the visible set and counts each physical copy once across discards, melds, kita, pending declarations and dora indicators. It returns `None` outside a round. The unseen pool includes hidden hands and the unrevealed dead wall.
+
+On the observer's action turn, `view.discard_analysis()` includes any separate draw and returns `None` if the hand is unknown. It analyzes hand shape for each held type. The [seat example](../../README.md#ukeire-from-a-players-seat) restricts the candidates to the legal discards in `view.options`.
