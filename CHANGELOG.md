@@ -6,6 +6,7 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Added
 
+- Adapt `StrategyBot` to placement goals, final-round gaps and bonus payments.
 - Consider legal chi, pon and kan with yaku and shape checks.
 - Add optional two-draw shanten and shape analysis to `StrategyBot`.
 - Compare non-furiten ron waits, tsumo and hand value for tenpai choices.

@@ -9,6 +9,7 @@ pub(super) struct Value {
     pub tsumo: u32,
     pub ron_sum: u64,
     tsumo_sum: u64,
+    min_ron: Option<u64>,
 }
 
 impl Value {
@@ -71,6 +72,7 @@ pub(super) fn evaluate(
             if let Ok(base) = agari_base_points(hand, melds, tile, &ctx, &v.config.agari) {
                 result.ron += 1;
                 result.ron_sum += u64::from(base);
+                result.min_ron = Some(result.min_ron.unwrap_or(u64::MAX).min(u64::from(base)));
             }
         }
     }
@@ -82,6 +84,7 @@ pub(super) fn best(
     actions: &[Action],
     baseline: Tile,
     riichi: bool,
+    target: Option<u64>,
 ) -> Option<(Tile, bool)> {
     let r = v.round.as_ref()?;
     let p = r.players.get(v.observer)?;
@@ -108,9 +111,14 @@ pub(super) fn best(
         hand.remove(tile).ok()?;
         let dama = evaluate(v, &hand, &p.melds, Some(tile), false, &unseen)?;
         let can_declare = riichi && actions.contains(&Action::Riichi(tile));
-        // Keep a guaranteed mangan in dama when every live wait has yaku.
-        let mut declare =
-            can_declare && !(dama.ron > 0 && dama.ron == dama.tsumo && dama.average_ron() >= 2000);
+        // A placement target must be met by even the cheapest legal ron.
+        let mut declare = can_declare
+            && !(dama.ron > 0
+                && dama.ron == dama.tsumo
+                && target.map_or_else(
+                    || dama.average_ron() >= 2000,
+                    |goal| dama.min_ron.is_some_and(|base| base >= goal),
+                ));
         let value = if declare {
             evaluate(v, &hand, &p.melds, Some(tile), true, &unseen)?
         } else {
@@ -120,6 +128,7 @@ pub(super) fn best(
         declare &= value.ron > 0;
         let key = (
             value.ron > 0,
+            target.is_some_and(|goal| value.min_ron.is_some_and(|base| base >= goal)),
             value.quality(),
             !v.config.agari.is_aka(tile),
             tile == baseline,
