@@ -15,6 +15,8 @@ The timeline owns one ordered `events` vector. `rounds()` returns borrowed `Roun
 
 `progress()` follows explicit events. End of input can occur anywhere. `view_at(count, seat)` replays exactly the first `count` events through `EventTracker`. `view_for(seat)` uses the current end. Both return `PlayerView`. For continuous playback, feed each `Event` to `EventTracker::apply_observation` once.
 
+Both playback paths expose the settled board with `VisibleTurn::End` until a `RoundEnded` or `GameEnded` marker clears `PlayerView::round`. The tracker keeps the last board in `EventTracker::round()` for inspection. At game end, `Record::view_at` also applies any exact final result stored outside the event stream.
+
 A `TileFace` can carry a known physical copy. Missing copy numbers remain unknown, and a tracker can assign local handles. Unknown draws and unknown hand slots use `None`. Wall evidence retains source positions and opaque hints.
 
 ## Privacy

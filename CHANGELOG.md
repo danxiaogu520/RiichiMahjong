@@ -6,6 +6,12 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Fixed
 
+- Preserve the player count in Mahjong Soul logs with missing hands and
+  count omitted opening hands as 13 concealed tiles during replay.
+- Keep the entire `EventTracker` state unchanged when a native change,
+  seat update or recorded observation returns an error.
+- Clear the active round in streamed player views at round and game end,
+  matching playback through `Record::view_at`.
 - Preserve MJAI parse errors and original line numbers when importing
   auto-detected plain or gzipped JSONL.
 

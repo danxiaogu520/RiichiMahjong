@@ -161,16 +161,22 @@ pub(super) fn build_record(
                         .push(prev.round)?;
                 }
 
-                let non_empty_hands = tiles.iter().filter(|h| !h.is_empty()).count();
-                let mode = if scores.len() == 3 || non_empty_hands == 3 {
-                    GameMode::ThreePlayer
-                } else if scores.len() == 4 {
-                    GameMode::FourPlayer
-                } else {
-                    return Err(ReplayError::Format(format!(
-                        "unsupported majsoul player count: scores={}, hands={non_empty_hands}",
-                        scores.len()
-                    )));
+                // A missing hand says nothing about seat count. A sanma log
+                // can include a fourth score slot when the mode is known.
+                let mode = match scores.len() {
+                    3 => GameMode::ThreePlayer,
+                    4 if detected_mode == Some(GameMode::ThreePlayer)
+                        && scores[3] == 0
+                        && tiles.get(3).is_none_or(Vec::is_empty) =>
+                    {
+                        GameMode::ThreePlayer
+                    }
+                    4 => GameMode::FourPlayer,
+                    n => {
+                        return Err(ReplayError::Format(format!(
+                            "unsupported majsoul player count: scores={n}"
+                        )))
+                    }
                 };
                 if output.is_some() && detected_mode != Some(mode) {
                     return Err(ReplayError::Format(

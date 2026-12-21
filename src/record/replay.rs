@@ -107,9 +107,6 @@ impl Record {
             tracker.apply_observation(event)?;
         }
         let mut view = tracker.view_for(seat)?;
-        if matches!(events.last(), Some(Event::RoundEnded | Event::GameEnded)) {
-            view.round = None;
-        }
         if matches!(events.last(), Some(Event::GameEnded)) {
             if let Some(result) = &self.result {
                 view.points = Some(result.points);
