@@ -1,0 +1,41 @@
+name: Full match consistency
+
+on:
+  schedule:
+    - cron: '23 3 * * 1-6'
+    - cron: '23 3 * * 0'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: First seed
+        default: '42'
+      count:
+        description: Number of complete matches
+        default: '2000'
+
+permissions:
+  contents: read
+
+jobs:
+  matches:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MATCH_FAILURE_DIR: target/match-failures
+      MATCH_SEED: ${{ inputs.seed || github.run_number }}
+      MATCH_COUNT: ${{ inputs.count || (github.event.schedule == '23 3 * * 0' && '10000' || '2000') }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup default stable
+      - name: Rotate scheduled seeds and verify full matches
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            export MATCH_SEED=$((GITHUB_RUN_NUMBER * 10000))
+          fi
+          echo "First seed $MATCH_SEED, count $MATCH_COUNT"
+          cargo test --locked --release --test full_matches
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: match-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/match-failures/
