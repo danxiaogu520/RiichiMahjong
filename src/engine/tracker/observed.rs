@@ -97,6 +97,16 @@ impl EventTracker {
     pub fn apply_observation(&mut self, event: &Event) -> Result<(), TrackerError> {
         self.track_event(|tracker| tracker.consume_observation(event))
     }
+
+    /// Consume the tracker so a failed prefix cannot expose partially applied state.
+    /// Streaming callers still need the per-event rollback in apply_observation.
+    pub(crate) fn replay_prefix(mut self, events: &[Event]) -> Result<Self, TrackerError> {
+        for event in events {
+            self.consume_observation(event)?;
+        }
+        Ok(self)
+    }
+
     fn consume_observation(&mut self, event: &Event) -> Result<(), TrackerError> {
         let mode = self.mode();
         let seat_of = |seat: Seat| {
