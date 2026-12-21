@@ -6,6 +6,7 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Added
 
+- Compare discards with optional seeded Monte Carlo rollouts from observer-visible data.
 - Adapt `StrategyBot` to placement goals, final-round gaps and bonus payments.
 - Consider legal chi, pon and kan with yaku and shape checks.
 - Add optional two-draw shanten and shape analysis to `StrategyBot`.

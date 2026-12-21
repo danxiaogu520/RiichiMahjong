@@ -190,6 +190,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Use `engine.view_for(seat)` for a live game or `tracker.view_for(seat)` after a batch of visible updates. For continuous playback, feed observations to one tracker instead of seeking from the beginning each time. See [record](src/record/README.md) and [import](src/import/README.md).
 
+### Local strategy and paired matches
+
+`EfficiencyBot` remains the shanten and visible-ukeire baseline. `StrategyBot::default()` adds legal riichi, kita, common safe tiles against riichi, tenpai scoring, calls and endgame decisions. Set `StrategyConfig::objective` to `FirstPlace` (default), `AveragePlace`, `AvoidLast` or `WinHand`. All policies receive only a `PlayerView`.
+
+Two optional settings increase decision time. `lookahead` compares shanten progress over two uninterrupted draws without replacement. A positive `samples` runs that many paired engine simulations for each of up to three legal candidates. Each trial shuffles only unseen copies with a local seed, fills opponents' hands and the remaining wall, then plays to round end with `EfficiencyBot`. Scores use the chosen objective and round payments. A finished match gives final placement greater weight.
+
+Sampling assumes uniformly distributed unknown tiles. It cannot recover opponents' temporary furiten or hidden hand preferences. The policy keeps its heuristic decision during riichi, on incomplete snapshots, or when a trial fails. Neither expensive option is enabled by default.
+
+```sh
+# 100 cycles with seed 42. One StrategyBot rotates against EfficiencyBot in every other seat.
+cargo run --release --no-default-features --example bot_match -- 100
+# One cycle with two trials per candidate and two-draw analysis
+cargo run --release --no-default-features --example bot_match -- 1 2 lookahead
+```
+
+The example prints raw `BotStats` by policy slot for three- and four-player Mahjong Soul East games. Slot zero is StrategyBot. Divide firsts and placement totals by matches, and wins and deal-ins by rounds. The same wall sequence is replayed across seats within each cycle. Calls and continuations may change how many tiles or walls are consumed.
+
 ### Multi-Platform Replay Parsing & Auditing (`import` feature)
 
 ```rust,no_run
@@ -227,7 +244,7 @@ An engine record can supply both final points and placement scores through its e
 - [`engine_log`](src/engine_log/README.md) stores engine commands and results in `EngineLog`. Use `log.to_record()?` for playback and `log.verify_replay()?` for deterministic recovery. Both modules use the default `record` feature.
 - [`import`](https://docs.rs/riichi-mahjong/latest/riichi_mahjong/import/) *(feature `import`)*: Native Tenhou, Mahjong Soul, Riichi City, and MJAI parsers that write typed observations directly into records.
 - [`runner`](https://docs.rs/riichi-mahjong/latest/riichi_mahjong/runner/) *(feature `runner`)*: Tokio actor driver with fenced persistence traits (`LogStore` / `LogWriter`) and live seat update streams.
-- [`bot`](src/bot/mod.rs) offers seeded random play, draw discards, and discard selection by shanten and unseen effective copies, keeping red fives on ties.
+- [`bot`](src/bot/mod.rs) offers synchronous policies, configurable strategy, and seeded seat-rotating match evaluation.
 
 ## Minimum Supported Rust Version
 
