@@ -8,6 +8,8 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 - Preserve the player count in Mahjong Soul logs with missing hands and
   count omitted opening hands as 13 concealed tiles during replay.
+- Keep the entire `EventTracker` state unchanged when a native change,
+  seat update or recorded observation returns an error.
 
 ## [0.2.0](https://github.com/danxiaogu520/RiichiMahjong/releases/tag/v0.2.0) - 2026-12-21
 

@@ -85,6 +85,58 @@ fn seat_tracker_matches_engine_options_and_shanten_without_a_wall() {
     }
 }
 
+#[test]
+fn rejected_discard_keeps_partial_hand_and_all_tracker_state() {
+    let mode = GameMode::FourPlayer;
+    let config = GameConfig::tenhou(mode, GameLength::Tonpuu);
+    let mut tracker = EventTracker::for_seat(config, Seat::EAST).unwrap();
+    let tile = TileFace {
+        kind: TileType::MAN_1,
+        red: false,
+        copy: None,
+    };
+    let mut hands = SeatMap::from_fn(mode, |_| vec![None; 13]);
+    hands[Seat::EAST][0] = Some(tile);
+    tracker
+        .apply_observation(&Event::RoundStarted {
+            round_wind: TileType::EAST,
+            indicator: TileFace {
+                kind: TileType::WEST,
+                ..tile
+            },
+            kyoku: 1,
+            honba: 0,
+            riichi_sticks: 0,
+            dealer: Seat::EAST,
+            points: SeatMap::filled(mode, 25000),
+            hands,
+        })
+        .unwrap();
+
+    let discard = Event::Discard {
+        seat: Seat::EAST,
+        tile,
+        tsumogiri: Some(false),
+    };
+    let before = tracker.clone();
+    assert!(matches!(
+        tracker.apply_observation(&discard),
+        Err(TrackerError::InconsistentState(_))
+    ));
+    assert_eq!(tracker, before);
+
+    tracker
+        .apply_observation(&Event::Draw {
+            seat: Seat::EAST,
+            tile: None,
+        })
+        .unwrap();
+    tracker.apply_observation(&discard).unwrap();
+    assert!(tracker.round().unwrap().players[Seat::EAST]
+        .partial
+        .is_empty());
+}
+
 #[cfg(feature = "record")]
 #[test]
 fn observations_reject_a_fifth_copy() {

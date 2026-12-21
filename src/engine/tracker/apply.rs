@@ -46,18 +46,18 @@ impl TrackedRound {
 }
 
 impl EventTracker {
-    // Adapters may reserve several physical copies before a later validation fails.
-    // A rejected event must not reveal those copies or exhaust the tile allocator.
+    // An adapter can update several players and reserve tile copies before a
+    // later check fails. Roll back the whole event at the shared entry point.
     pub(super) fn track_event(
         &mut self,
         apply: impl FnOnce(&mut Self) -> Result<(), TrackerError>,
     ) -> Result<(), TrackerError> {
-        let previous = self.tile_pool.visible;
-        let result = apply(self);
-        if result.is_err() {
-            self.tile_pool.visible = previous;
+        let previous = self.clone();
+        if let Err(error) = apply(self) {
+            *self = previous;
+            return Err(error);
         }
-        result
+        Ok(())
     }
 
     pub(super) fn apply_response_locked(
