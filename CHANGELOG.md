@@ -4,6 +4,11 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ## Unreleased
 
+### Fixed
+
+- Preserve the player count in Mahjong Soul logs with missing hands and
+  count omitted opening hands as 13 concealed tiles during replay.
+
 ## [0.2.0](https://github.com/danxiaogu520/RiichiMahjong/releases/tag/v0.2.0) - 2026-12-21
 
 This release supersedes 0.1.1, which introduced breaking changes in a patch

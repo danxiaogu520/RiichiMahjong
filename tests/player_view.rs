@@ -219,6 +219,49 @@ fn later_red_tiles_and_game_end_do_not_change_previous_views() {
 
 #[cfg(feature = "import")]
 #[test]
+fn majsoul_missing_hands_preserve_mode_and_live_wall() {
+    use riichi_mahjong::import;
+    use serde_json::json;
+
+    for (scores, hint, supplied, mode, live) in [
+        (vec![25000; 4], None, 3, GameMode::FourPlayer, 70),
+        (vec![25000; 4], None, 1, GameMode::FourPlayer, 70),
+        (vec![35000; 3], None, 0, GameMode::ThreePlayer, 55),
+        (
+            vec![35000, 35000, 35000, 0],
+            Some(12),
+            1,
+            GameMode::ThreePlayer,
+            55,
+        ),
+    ] {
+        let mut data = json!({
+            "chang": 0, "ju": 0, "ben": 0, "liqibang": 0, "scores": scores, "doras": ["1z"]
+        });
+        for seat in 0..supplied {
+            data[format!("tiles{seat}")] = json!(vec!["?"; 13]);
+        }
+        let input = json!({
+            "head": {"config": {"mode": {"mode": hint}}},
+            "actions": [
+                {"name": "RecordNewRound", "data": data},
+                {"name": "RecordDealTile", "data": {"seat": 0, "tile": "1p"}}
+            ]
+        });
+        let record = import::parse(input.to_string().as_bytes()).unwrap();
+        assert_eq!(record.config.mode, mode);
+        let start = record.view_at(1, Seat::EAST).unwrap().round.unwrap();
+        assert!(start.hand.is_none() && start.partial.is_empty());
+        assert!(start.players.values().all(|p| p.concealed_count == 13));
+        assert_eq!(start.live_remaining, live);
+        let draw = record.view_at(2, Seat::EAST).unwrap().round.unwrap();
+        assert_eq!(draw.live_remaining, live - 1);
+        assert_eq!(draw.players[Seat::EAST].concealed_count, 14);
+    }
+}
+
+#[cfg(feature = "import")]
+#[test]
 fn majsoul_preserves_red_tiles_and_unknown_discard_origin() {
     use riichi_mahjong::{
         import,
