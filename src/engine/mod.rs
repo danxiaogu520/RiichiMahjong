@@ -21,6 +21,7 @@ mod window;
 
 pub use change::{DiscardRef, GameChange};
 pub use flow::Engine;
+pub(crate) use legality::retained_waits;
 pub use legality::{
     action_window, agari_context, deduplicate_actions, deduplicate_responses, forbidden_after_call,
     is_tenpai, response_window,
