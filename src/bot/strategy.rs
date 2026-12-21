@@ -2,6 +2,7 @@ mod calls;
 mod defense;
 mod lookahead;
 mod placement;
+mod rollout;
 mod value;
 use super::EfficiencyBot;
 use crate::core::{Action, Response, Tile};
@@ -15,6 +16,10 @@ pub struct StrategyConfig {
     pub riichi: bool,
     /// Extract North only when the policy would otherwise discard that copy.
     pub kita: bool,
+    /// Paired engine trials per candidate (up to three candidates). Zero disables simulation.
+    pub samples: u16,
+    /// Local seed for hidden-tile sampling.
+    pub seed: u64,
     /// Placement or hand objective for risk and scoring decisions.
     pub objective: Objective,
     /// Open only for a supported yaku path, or take a shape-preserving kan.
@@ -31,6 +36,8 @@ impl Default for StrategyConfig {
         Self {
             riichi: true,
             kita: true,
+            samples: 0,
+            seed: 0,
             objective: Objective::FirstPlace,
             calls: true,
             lookahead: false,
@@ -78,7 +85,10 @@ impl StrategyBot {
                         return Some(Choice::Action(kan));
                     }
                 }
-                Some(Choice::Action(self.declare(actions, discard, riichi)))
+                let base = self.declare(actions, discard, riichi);
+                Some(Choice::Action(
+                    rollout::best(view, actions, &base, self.config).unwrap_or(base),
+                ))
             }
             (LegalOptions::Responses(options), Choice::Response(Response::Pass))
                 if self.config.calls =>
