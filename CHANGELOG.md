@@ -4,6 +4,10 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ## Unreleased
 
+## [0.1.1](https://github.com/danxiaogu520/RiichiMahjong/releases/tag/v0.1.1) - 2026-12-21
+
+**Breaking changes.** Review the migration notes below before upgrading from 0.1.0.
+
 ### Added
 
 - Use `Record::audit_verified` to require a complete replay. Inspect
