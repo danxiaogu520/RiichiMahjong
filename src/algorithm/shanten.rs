@@ -593,6 +593,26 @@ impl DrawAnalysis {
         copies(self.counts(), self.ukeire_mask())
     }
 
+    /// Effective draws with at least one unseen copy, in tile-type order.
+    ///
+    /// Supply unseen counts indexed by [`TileType::index`], including the effect
+    /// of the concealed hand. Counts are capped at the number outside this hand.
+    /// After a candidate discard use the same unseen counts as before the discard.
+    pub fn remaining_ukeire<'a>(
+        &'a self,
+        unseen: &'a [u8; 34],
+    ) -> impl Iterator<Item = (TileType, u8)> + 'a {
+        self.ukeire_mask().iter().filter_map(move |kind| {
+            let n = unseen[kind.index()].min(4 - self.counts().get(kind));
+            (n > 0).then_some((kind, n))
+        })
+    }
+
+    /// Total unseen copies across [`Self::remaining_ukeire`].
+    pub fn remaining_ukeire_count(&self, unseen: &[u8; 34]) -> u16 {
+        self.remaining_ukeire(unseen).map(|(_, n)| u16::from(n)).sum()
+    }
+
     pub fn improvements_mask(&self) -> TileMask {
         let tile_set = self.prepared.tile_set;
         let effective = self.ukeire_mask();
@@ -1115,6 +1135,36 @@ mod tests {
 
         // 四个不同对子共八张，不能用缩小的七对子规则认定成形。
         assert_ne!(shanten(&hand("11m22p33s44z"), TileSet::FourPlayer), -1);
+    }
+
+    #[test]
+    fn unseen_effective_tiles_exclude_dead_waits_without_changing_the_shape() {
+        let draw = DrawAnalysis::new(&hand("1113m"), TileSet::FourPlayer).unwrap();
+        let mut unseen = [4; 34];
+        unseen[TileType::MAN_2.index()] = 0;
+        unseen[TileType::MAN_3.index()] = 2;
+        assert_eq!(
+            draw.remaining_ukeire(&unseen).collect::<Vec<_>>(),
+            [(TileType::MAN_3, 2)]
+        );
+        assert_eq!(draw.remaining_ukeire_count(&unseen), 2);
+        assert_eq!(draw.remaining_ukeire_count(&[0; 34]), 0);
+        assert_eq!(draw.remaining_ukeire_count(&[4; 34]), 7);
+        assert_eq!(draw.theoretical_ukeire_count(), 7);
+        assert_eq!(draw.wait_mask().len(), 2);
+        assert_eq!(draw.shanten(), 0);
+    }
+
+    #[test]
+    fn unseen_ukeire_also_counts_progress_before_tenpai() {
+        let draw = DrawAnalysis::new(&hand("135m1z"), TileSet::FourPlayer).unwrap();
+        assert_eq!(draw.shanten(), 1);
+        let mut unseen = [0; 34];
+        unseen[TileType::MAN_2.index()] = 1;
+        unseen[TileType::MAN_4.index()] = 3;
+        unseen[TileType::SOU_9.index()] = 4;
+        assert_eq!(draw.remaining_ukeire_count(&unseen), 4);
+        assert_eq!(draw.theoretical_ukeire_count(), 17);
     }
 
     #[test]

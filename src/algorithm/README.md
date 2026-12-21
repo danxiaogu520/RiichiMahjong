@@ -1,6 +1,6 @@
 # `riichi_mahjong::algorithm` Design
 
-`algorithm` provides synchronous hand-efficiency queries, reusable hand analysis, and winning-hand (agari) evaluation. Hand-efficiency queries inspect only the concealed hand. Winning-hand evaluation combines the concealed hand with declared melds, the physical winning tile, round context, and applicable rules.
+`algorithm` provides synchronous hand-efficiency queries, reusable hand analysis, and winning-hand (agari) evaluation. Hand-efficiency queries derive shape from the concealed hand. Callers can also supply unseen counts to evaluate the effective draws. Winning-hand evaluation combines the concealed hand with declared melds, the physical winning tile, round context, and applicable rules.
 
 Visible remaining tiles, furiten, win-opportunity eligibility, honba, riichi sticks, pao liability, and actual point payments are handled by `engine`.
 
@@ -26,6 +26,8 @@ Arrays returned per tile type always use `TileType::index()`. Pure-hand queries 
 **Reusable queries.** `DrawAnalysis::new(&counts, tile_set)` accepts `3n+1` tiles and exposes `counts`, `tile_set`, `shanten`, `wait_mask`, `ukeire_mask`, `theoretical_ukeire_count`, and `improvements_mask`; computing the theoretical ukeire count reuses the cached ukeire mask on the same instance. `DiscardAnalysis::new(&counts, tile_set)` accepts `3n+2` tiles and exposes `counts`, `tile_set`, and `shanten`; `after_discard(kind)` returns the post-discard `DrawAnalysis`, and `discards()` yields one analysis per held tile type in ascending index order. Both constructors return `None` when the tile count does not apply or contains tiles outside `tile_set`.
 
 For a valid 3-player hand (containing no `2m..=8m`), tenpai detection is equivalent under `TileSet::FourPlayer` and `TileSet::ThreePlayer`, and `wait_mask` never produces `2m..=8m`. At `shanten >= 1`, `TileSet::ThreePlayer` forbids forming sequences or pairs with `2m..=8m`, so `1m` and `9m` can only form triplets or pairs, and theoretical ukeire and improvements scan only the 27 valid 3-player tile types.
+
+**Unseen copies.** Pass the array from `PlayerView::remaining_invisible()` or `engine::remaining_invisible` to `DrawAnalysis::remaining_ukeire(&unseen)` for effective tile types and their positive unseen counts. Use `remaining_ukeire_count(&unseen)` for the total. Both queries reuse the theoretical mask. An exhausted wait contributes zero copies and remains in `wait_mask()`. For a discard decision, reuse the same array for every child because the discarded copy remains visible.
 
 ### 1.1 Karaten (Empty Waits) and Fifth-Copy Waits
 
