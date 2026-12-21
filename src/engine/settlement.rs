@@ -807,6 +807,7 @@ fn round_continuation(
 
 #[cfg(feature = "record")]
 pub(crate) struct RecalculatedSettlement {
+    pub transfers: Vec<PointTransfer>,
     pub before_final_award: SeatMap<i32>,
     pub points_after: SeatMap<i32>,
     pub riichi_sticks_after: RiichiSticks,
@@ -860,6 +861,7 @@ pub(super) fn recalculate(
         before_final_award,
         points_after: ledger.balances(),
         riichi_sticks_after: ledger.riichi_sticks(),
+        transfers: ledger.transfers,
         agari,
         continuation,
     })

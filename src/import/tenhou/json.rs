@@ -401,7 +401,24 @@ fn attempt_reconstruct(
             break;
         }
 
-        let discard = parsed.discards[actor][discard_idx[actor]].clone();
+        let mut discard = parsed.discards[actor][discard_idx[actor]].clone();
+        // Some CityLogs exports use the face instead of code 60 on the dealer's
+        // opening draw. Only normalize when the starting hand rules out tedashi.
+        if events.len() == 2 && actor == usize::from(oya) {
+            if let (
+                Event::Draw {
+                    tile: Some(drawn), ..
+                },
+                Event::Discard {
+                    tile, tsumogiri, ..
+                },
+            ) = (&take, &mut discard)
+            {
+                if drawn == tile && !parsed.haipais[actor].contains(drawn) {
+                    *tsumogiri = Some(true);
+                }
+            }
+        }
         discard_idx[actor] += 1;
 
         if let Event::Discard { tile: pai, .. } = &discard {

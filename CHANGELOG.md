@@ -6,6 +6,10 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Added
 
+- Use `Record::audit_verified` to require a complete replay. Inspect
+  `ReplayAudit::verification_status()` to distinguish `Verified`,
+  `Inconclusive` and `Invalid`. Strict audits still accept missing evidence.
+
 - Use `record::Record` for complete games, partial observations and live
   seat streams. Query `view_at` for a prefix or `view_for` for the current
   player view. The three synchronous Rust bots consume the same `PlayerView`.
@@ -15,6 +19,11 @@ This file tracks user-facing changes to `riichi-mahjong`.
   choices regardless of locks.
 
 ### Changed
+
+- **Rust source compatibility:** Code constructing audit reports directly must
+  supply `ReplayAudit::timeline` and `RoundAudit::legality_gaps`. Prefer
+  `Record::audit` to build reports and use `..` in destructuring patterns.
+  Saved record and wire formats are unchanged.
 
 - **Breaking**. Enable `import` and use `import::parse` for external logs.
   Reimport original files to replace saved `Replay` values. MJAI JSONL
@@ -41,6 +50,10 @@ This file tracks user-facing changes to `riichi-mahjong`.
   now maintains visible tile counts incrementally.
 
 ### Fixed
+
+- Replay audits now check match boundaries, kan dora timing, decision
+  parameters and individual winner payments. They reconcile partial tile
+  identifiers and accept matching native game results as final score evidence.
 
 - Seat trackers count pending kan and kita declarations before replacement
   draws and keep opponents' private locks and furiten updates hidden.

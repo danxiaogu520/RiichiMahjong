@@ -1340,6 +1340,23 @@ fn external_and_native_replays_audit_through_event_tracker() {
     assert!(audit.is_strictly_legal());
     assert!(audit.game_end.is_verified());
     assert_eq!(audit.game_end.points_checked, 4);
+    assert_eq!(audit.game_end.scores_checked, 4);
+    assert!(audit.is_fully_verified());
+    let mut exact_only = replay.clone();
+    for player in exact_only.players.values_mut() {
+        player.final_points = None;
+        player.final_score = None;
+    }
+    exact_only.audit_verified(None).unwrap();
+    let mut duplicate = replay.clone();
+    for (seat, player) in duplicate.players.iter_mut() {
+        let score = duplicate.result.as_ref().unwrap().rankings[seat].score;
+        assert_eq!(score.denominator.get(), 1);
+        player.final_score = Some((score.numerator as f64 / 1000.0).to_string());
+    }
+    duplicate.audit_verified(None).unwrap();
+    duplicate.players[Seat::EAST].final_score = Some("-99999".into());
+    assert!(duplicate.audit_strict(None).is_err());
     assert_eq!(audit.rounds.len(), 1);
     assert_eq!(audit.rounds[0].discards_checked, 1);
     assert_eq!(audit.rounds[0].tenpai_at_end[Seat::SOUTH], Some(true));

@@ -2,8 +2,8 @@ use super::Event;
 use crate::algorithm::{HanResult, Yakuman};
 use crate::core::{Action, Discard, Seat, SeatMap, Suit};
 use crate::engine::{
-    AbortReason, EndReason, EventTracker, RiichiSticks, RoundContinuation, TrackedAgariError,
-    TrackedTurn, WinnerDetails,
+    AbortReason, EndReason, EventTracker, PointAccount, RiichiSticks, RoundContinuation,
+    TrackedAgariError, TrackedTurn, TransferReason, WinnerDetails,
 };
 use crate::rules::RonClaims;
 
@@ -59,6 +59,14 @@ pub(super) fn audit_settlement(
     };
     let (reason, agari, reported) = match &replay.settlement {
         ReplaySettlement::Agari { winners, deltas } => {
+            if replay.events[event_index..]
+                .iter()
+                .any(|e| matches!(e, Event::DrawnRound { .. }))
+            {
+                audit
+                    .differences
+                    .push("win combined with a drawn round".into());
+            }
             let claims: Vec<_> = winners.iter().map(|w| (w.seat, w.from)).collect();
             let event_claims: Vec<_> = replay.events[event_index..]
                 .iter()
@@ -101,8 +109,38 @@ pub(super) fn audit_settlement(
                 .unwrap_or_default();
             match tracker.tracked_agari(&claims, ura) {
                 Ok((reason, details)) => {
+                    let aka = tracker.config().agari.aka_dora;
+                    for event in &replay.events[event_index..] {
+                        if let Event::Win { tile, ura, .. } = event {
+                            if tile
+                                .is_some_and(|face| !face.matches_tile(details.winning_tile, aka))
+                            {
+                                audit.differences.push(
+                                    "event winning tile differs from actual draw or offer".into(),
+                                );
+                            }
+                            if let Some(markers) = ura.as_ref().filter(|v| !v.is_empty()) {
+                                if markers.len() != details.ura_indicators.len()
+                                    || !markers
+                                        .iter()
+                                        .zip(&details.ura_indicators)
+                                        .all(|(f, t)| f.matches_tile(*t, aka))
+                                {
+                                    audit.differences.push("inconsistent ura indicators".into());
+                                }
+                            }
+                        }
+                    }
                     for (claimed, winner) in winners.iter().zip(&details.winners) {
-                        compare_winner(&mut audit, claimed, winner, platform);
+                        if claimed
+                            .winning_tile
+                            .is_some_and(|face| !face.matches_tile(details.winning_tile, aka))
+                        {
+                            audit.differences.push(
+                                "reported winning tile differs from actual draw or offer".into(),
+                            );
+                        }
+                        compare_winner(&mut audit, claimed, winner, platform, replay);
                     }
                     (reason, Some(details), deltas)
                 }
@@ -124,7 +162,37 @@ pub(super) fn audit_settlement(
             tenpai,
             deltas,
         } => {
-            let reason = match draw_reason(tracker, reason.as_deref(), *declarer) {
+            let Event::DrawnRound {
+                reason: event_reason,
+                declarer: event_declarer,
+                ..
+            } = &replay.events[event_index]
+            else {
+                audit
+                    .differences
+                    .push("draw settlement without a drawn round".into());
+                return audit;
+            };
+            if replay.events[event_index + 1..]
+                .iter()
+                .any(|e| matches!(e, Event::DrawnRound { .. } | Event::Win { .. }))
+            {
+                audit
+                    .differences
+                    .push("multiple settlements for a drawn round".into());
+            }
+            if let (Some(a), Some(b)) = (reason, event_reason) {
+                compare(&mut audit, "draw reason", &draw_name(a), &draw_name(b));
+            }
+            if let (Some(a), Some(b)) = (declarer, event_declarer) {
+                compare(&mut audit, "draw declarer", a, b);
+            }
+            let actor = declarer.or(*event_declarer);
+            let reason = match draw_reason(
+                tracker,
+                reason.as_deref().or(event_reason.as_deref()),
+                actor,
+            ) {
                 Ok(reason) => reason,
                 Err(TrackedAgariError::Incomplete(detail)) => {
                     audit.unavailable.push(detail.into());
@@ -135,10 +203,31 @@ pub(super) fn audit_settlement(
                     return audit;
                 }
             };
+            if actor.is_some()
+                && !matches!(
+                    reason,
+                    EndReason::AbortiveDraw(AbortReason::KyuushuKyuuhai { .. })
+                )
+            {
+                audit.differences.push("unexpected draw declarer".into());
+            }
             if let EndReason::ExhaustiveDraw { tenpai: actual, .. } = &reason {
                 if let Some(expected) = tenpai {
                     compare(&mut audit, "tenpai", expected, actual);
                 }
+            } else if let (
+                RecordSource::TenhouXml,
+                EndReason::AbortiveDraw(AbortReason::KyuushuKyuuhai { seat }),
+                Some(flags),
+            ) = (platform, &reason, tenpai)
+            {
+                // XML haiN on yao9 identifies the revealed hand, not tenpai.
+                compare(
+                    &mut audit,
+                    "revealed hands",
+                    flags,
+                    &SeatMap::from_fn(tracker.config().mode, |s| s == *seat),
+                );
             }
             (reason, None, deltas)
         }
@@ -156,6 +245,54 @@ pub(super) fn audit_settlement(
             .push("settlement is outside supported counters or point range".into());
         return audit;
     };
+    if let ReplaySettlement::Agari { winners, .. } = &replay.settlement {
+        let events = replay.events[event_index..]
+            .iter()
+            .filter_map(|event| match event {
+                Event::Win { deltas, .. } => Some(deltas),
+                _ => None,
+            });
+        for (winner, event) in winners.iter().zip(events) {
+            let seat = winner.seat;
+            let mut payment = 0i64;
+            let mut individual = SeatMap::filled(tracker.config().mode, 0i64);
+            for transfer in &result.transfers {
+                if transfer.to != PointAccount::Seat(seat) {
+                    continue;
+                }
+                let value = i64::from(transfer.points);
+                if transfer.reason == TransferReason::Agari {
+                    payment += value;
+                }
+                if let PointAccount::Seat(from) = transfer.from {
+                    individual[from] -= value;
+                }
+                individual[seat] += value;
+            }
+            if let Some(points) = winner.points {
+                compare(
+                    &mut audit,
+                    &format!("{seat:?} winner points"),
+                    &i64::from(points),
+                    &payment,
+                );
+            }
+            if let (Some(a), Some(b)) = (&winner.deltas, event) {
+                compare(&mut audit, &format!("{seat:?} winner deltas"), a, b);
+            }
+            // Single-winner event totals are checked below with source-specific deposit conventions.
+            if winners.len() > 1 {
+                if let Some(deltas) = event {
+                    compare(
+                        &mut audit,
+                        &format!("{seat:?} individual payment"),
+                        &deltas.map(i64::from),
+                        &individual,
+                    );
+                }
+            }
+        }
+    }
     let calculated_deltas = SeatMap::from_fn(tracker.config().mode, |seat| {
         i64::from(result.before_final_award[seat]) - i64::from(tracker.points()[seat])
     });
@@ -272,6 +409,19 @@ fn compare_deltas(
         }
     }
     compare(audit, "settlement point deltas", reported, &expected);
+}
+
+fn draw_name(reason: &str) -> &str {
+    match reason {
+        "kyushu_kyuhai" => "kyuushu_kyuuhai",
+        "fanpai" => "exhaustive_draw",
+        "nagashimangan" => "nagashi_mangan",
+        "suufon_renda" => "four_wind_discards",
+        "suucha_riichi" => "four_riichi",
+        "suukaikan" => "four_kans",
+        "sanchaho" => "triple_ron",
+        other => other,
+    }
 }
 
 fn draw_reason(
@@ -440,6 +590,7 @@ fn compare_winner(
     reported: &ReplayWinner,
     winner: &WinnerDetails,
     platform: RecordSource,
+    replay: &RoundRecord,
 ) {
     let seat = winner.seat;
     if let Some(han) = reported.han {
@@ -451,7 +602,10 @@ fn compare_winner(
             ));
         }
     }
-    if let Some(fu) = reported.fu.filter(|&fu| fu != 0) {
+    if let Some(fu) = reported
+        .fu
+        .filter(|&fu| fu != 0 || !matches!(winner.info.han, HanResult::Yakuman { .. }))
+    {
         compare(
             audit,
             &format!("{seat:?} fu"),
@@ -469,6 +623,40 @@ fn compare_winner(
     }
     let mut expected = Vec::new();
     for yaku in &reported.yaku {
+        let (label, _) = name_and_han(&yaku.name);
+        for (prefix, wind) in [
+            (
+                "SeatWind",
+                seat.seat_wind_in(replay.dealer, replay.points.mode()),
+            ),
+            ("RoundWind", replay.round_wind),
+        ] {
+            let jp = if prefix == "SeatWind" {
+                "自風"
+            } else {
+                "場風"
+            };
+            let suffix = label.strip_prefix(prefix).or_else(|| {
+                label
+                    .strip_prefix("役牌 ")
+                    .unwrap_or(label)
+                    .strip_prefix(jp)
+            });
+            if let Some(value) = suffix.map(str::trim) {
+                let value = value.strip_prefix('牌').unwrap_or(value).trim();
+                let (en, kanji) = [
+                    ("East", "東"),
+                    ("South", "南"),
+                    ("West", "西"),
+                    ("North", "北"),
+                ][usize::from(wind.ordinal() - 1)];
+                if !value.is_empty() && value != en && value != kanji {
+                    audit
+                        .differences
+                        .push(format!("incorrect wind in {label}, expected {en}"));
+                }
+            }
+        }
         let Some(name) = canonical_yaku(&yaku.name) else {
             audit.unavailable.push(format!(
                 "{seat:?} unknown recorded yaku name {:?}",

@@ -38,6 +38,9 @@ fn majsoul_accepts_a_dealer_with_fourteen_tiles_and_no_separate_draw() {
         .iter()
         .any(|s| s.contains("point deltas")));
     assert!(!settlement.is_verified());
+    assert!(audit.is_strictly_legal());
+    assert!(!audit.is_fully_verified());
+    assert_eq!(audit.legality_gaps().count(), 0);
 }
 
 #[test]
@@ -86,6 +89,37 @@ fn ordinary_wait_on_an_ankan_does_not_make_the_riichi_winner_furiten() {
     let replay = replay_mjai::from_events(events).unwrap();
     let audit = replay.audit_strict(None).unwrap();
     assert!(audit.rounds[0].settlement.is_verified());
+    let projected = replay.project(Seat::NORTH).unwrap();
+    let restricted = projected.audit_strict(None).unwrap();
+    assert_eq!(
+        restricted
+            .legality_gaps()
+            .map(|g| (g.event_index, g.seat, g.action))
+            .collect::<Vec<_>>(),
+        [
+            (2, Seat::EAST, "discard"),
+            (5, Seat::SOUTH, "riichi discard"),
+            (8, Seat::WEST, "ankan"),
+            (11, Seat::WEST, "discard"),
+            (12, Seat::SOUTH, "ron"),
+        ]
+    );
+    assert_eq!(restricted.rounds[0].riichi_checked, 0);
+    assert_eq!(restricted.warnings().count(), 0);
+    assert!(!restricted.is_fully_verified());
+
+    let mut partial = replay;
+    partial.events.truncate(5);
+    let audit = partial.audit_strict(None).unwrap();
+    let declaration = audit.legality_gaps().last().unwrap();
+    assert_eq!(
+        (
+            declaration.event_index,
+            declaration.seat,
+            declaration.action
+        ),
+        (4, Seat::SOUTH, "riichi declaration")
+    );
 }
 
 fn sanma_opening() -> Event {
@@ -384,6 +418,56 @@ fn seat_replay_tracks_passed_ron_and_own_discard_furiten() {
         }
     );
     assert!(tracker.legal_responses(Seat::SOUTH).is_none());
+}
+
+#[test]
+fn double_ron_checks_each_payment_even_when_totals_match() {
+    let start = Event::StartKyoku {
+        bakaze: "E".into(),
+        dora_marker: "1s".into(),
+        kyoku: 1,
+        honba: 0,
+        kyotaku: 0,
+        oya: 0,
+        scores: vec![25_000; 4],
+        tehais: [
+            "? ? ? ? ? ? ? ? ? ? ? ? ?",
+            "1m 2m 3p 4p 5p 7s 8s 9s P P P 9p 9p",
+            "1m 2m 3p 4p 5p 7s 8s 9s F F F 9p 9p",
+            "? ? ? ? ? ? ? ? ? ? ? ? ?",
+        ]
+        .map(|hand| hand.split_whitespace().map(str::to_owned).collect())
+        .into(),
+    };
+    let mut events = vec![start];
+    events.extend(
+        decode_jsonl(
+            r#"
+{"type":"tsumo","actor":0,"pai":"3m"}
+{"type":"dahai","actor":0,"pai":"3m","tsumogiri":true}
+{"type":"hora","actor":1,"target":0,"pai":"3m","deltas":[-1300,1300,0,0]}
+{"type":"hora","actor":2,"target":0,"pai":"3m","deltas":[-1300,0,1300,0]}
+{"type":"end_kyoku"}
+"#,
+        )
+        .unwrap(),
+    );
+    let replay = replay_mjai::from_events(events.clone()).unwrap();
+    let audit = replay.audit_strict(None).unwrap();
+    assert!(audit.rounds[0].settlement.is_verified());
+    let (left, right) = events.split_at_mut(4);
+    let (Event::Hora { deltas: a, .. }, Event::Hora { deltas: b, .. }) =
+        (&mut left[3], &mut right[0])
+    else {
+        unreachable!()
+    };
+    std::mem::swap(a, b);
+    let forged = replay_mjai::from_events(events).unwrap();
+    assert!(forged
+        .audit_strict(None)
+        .unwrap_err()
+        .to_string()
+        .contains("individual payment"));
 }
 
 #[test]

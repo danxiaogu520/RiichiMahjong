@@ -7,6 +7,48 @@ use crate::engine::DiscardRef;
 use crate::record::{Event, TileFace};
 
 impl EventTracker {
+    /// Native changes may report a pass before the next draw or call makes
+    /// that pass observable. Do not let a reported flag authorize a later win.
+    pub(crate) fn check_observed_furiten(
+        &self,
+        seat: Seat,
+        reported: FuritenState,
+        next: Option<&Event>,
+    ) -> Option<bool> {
+        let round = self.round.as_ref()?;
+        let player = round.players.get(seat)?;
+        player.hand.as_ref()?;
+        let mut expected = player.furiten;
+        if reported == expected {
+            return Some(true);
+        }
+        if matches!(
+            next,
+            Some(
+                Event::Draw { .. }
+                    | Event::Chi { .. }
+                    | Event::Pon { .. }
+                    | Event::OpenKan { .. }
+                    | Event::DrawnRound { .. }
+            )
+        ) {
+            if let Some(response) = self
+                .offer(round)
+                .and_then(|offer| self.seat_response(round, seat, offer))
+            {
+                expected.missed_response(response.facts, player.riichi);
+            }
+        } else if matches!(next,Some(Event::AddedKan{seat:s,..}|Event::ConcealedKan{seat:s,..}|Event::Kita{seat:s,..}) if *s==seat)
+            && player.riichi.is_active()
+            && self
+                .legal_actions(seat)
+                .is_some_and(|actions| actions.contains(&Action::Tsumo))
+        {
+            expected.riichi = true;
+        }
+        Some(reported == expected)
+    }
+
     // Native feeds carry explicit FuritenChanged events. Only Observed play needs
     // to infer a passed win from the following action or draw.
     fn record_missed_tsumo(&mut self, seat: Seat) {
