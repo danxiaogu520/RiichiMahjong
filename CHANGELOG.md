@@ -4,6 +4,11 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ## Unreleased
 
+### Fixed
+
+- Clear the active round in streamed player views at round and game end,
+  matching playback through `Record::view_at`.
+
 ## [0.2.0](https://github.com/danxiaogu520/RiichiMahjong/releases/tag/v0.2.0) - 2026-12-21
 
 This release supersedes 0.1.1, which introduced breaking changes in a patch
