@@ -201,6 +201,57 @@ fn partial_hand_unknown_draw_and_eof_do_not_invent_information() {
     assert!(record.view_for(Seat::EAST).unwrap().points.is_none());
 }
 
+#[cfg(feature = "record")]
+#[test]
+fn seeking_and_streaming_agree_at_settlement_and_end_markers() {
+    use riichi_mahjong::{
+        core::{SeatMap, TileType},
+        engine::VisibleTurn,
+        record::{Event, Record, TileFace},
+    };
+
+    let mode = GameMode::ThreePlayer;
+    let mut record = Record::new(GameConfig::majsoul(mode, GameLength::Hanchan));
+    let mut tracker = EventTracker::for_seat(record.config.clone(), Seat::EAST).unwrap();
+    let start = Event::RoundStarted {
+        round_wind: TileType::EAST,
+        kyoku: 1,
+        honba: 0,
+        riichi_sticks: 0,
+        dealer: Seat::EAST,
+        points: SeatMap::filled(mode, 35000),
+        hands: SeatMap::from_fn(mode, |_| vec![None; 13]),
+        indicator: TileFace {
+            kind: TileType::WEST,
+            red: false,
+            copy: None,
+        },
+    };
+    let settlement = Event::DrawnRound {
+        declarer: None,
+        reason: None,
+        deltas: None,
+    };
+    for event in [start, settlement, Event::RoundEnded, Event::GameEnded] {
+        tracker.apply_observation(&event).unwrap();
+        record.events.push(event);
+        let streamed = tracker.view_for(Seat::EAST).unwrap();
+        assert_eq!(streamed, record.view_at(record.len(), Seat::EAST).unwrap());
+        match record.events.last().unwrap() {
+            Event::RoundStarted { .. } => assert!(streamed.round.is_some()),
+            Event::DrawnRound { .. } => {
+                assert_eq!(streamed.round.unwrap().turn, VisibleTurn::End);
+            }
+            _ => {
+                assert!(streamed.round.is_none());
+                assert!(streamed.points.is_none());
+                assert_eq!(streamed.options, LegalOptions::Idle);
+                assert!(tracker.round().is_some());
+            }
+        }
+    }
+}
+
 #[cfg(feature = "import")]
 #[test]
 fn later_red_tiles_and_game_end_do_not_change_previous_views() {

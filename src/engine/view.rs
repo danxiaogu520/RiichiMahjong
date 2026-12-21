@@ -220,6 +220,11 @@ impl EventTracker {
         if r.missing_payment {
             result.points = None;
         }
+        // Keep the settled board available through round() for inspection.
+        // Player views only retain it until the explicit end marker.
+        if matches!(r.turn, TrackedTurn::Ended) {
+            return Ok(result);
+        }
         let turn = if r.settlement_started {
             VisibleTurn::End
         } else {

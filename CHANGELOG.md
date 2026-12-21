@@ -10,6 +10,8 @@ This file tracks user-facing changes to `riichi-mahjong`.
   count omitted opening hands as 13 concealed tiles during replay.
 - Keep the entire `EventTracker` state unchanged when a native change,
   seat update or recorded observation returns an error.
+- Clear the active round in streamed player views at round and game end,
+  matching playback through `Record::view_at`.
 
 ## [0.2.0](https://github.com/danxiaogu520/RiichiMahjong/releases/tag/v0.2.0) - 2026-12-21
 
