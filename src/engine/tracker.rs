@@ -207,6 +207,9 @@ pub enum TrackedResponse {
 }
 
 /// Wall-less, event-driven table state tracker.
+///
+/// Applying a single event is atomic. If an application method returns an
+/// error, the tracker retains its state from before the call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventTracker {
     config: GameConfig,

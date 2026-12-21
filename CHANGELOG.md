@@ -4,6 +4,11 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ## Unreleased
 
+### Fixed
+
+- Keep the entire `EventTracker` state unchanged when a native change,
+  seat update or recorded observation returns an error.
+
 ## [0.2.0](https://github.com/danxiaogu520/RiichiMahjong/releases/tag/v0.2.0) - 2026-12-21
 
 This release supersedes 0.1.1, which introduced breaking changes in a patch
