@@ -1,4 +1,5 @@
 mod defense;
+mod lookahead;
 mod value;
 use super::EfficiencyBot;
 use crate::core::{Action, Tile};
@@ -11,6 +12,8 @@ pub struct StrategyConfig {
     pub riichi: bool,
     /// Extract North only when the policy would otherwise discard that copy.
     pub kita: bool,
+    /// Explore both effective draws and shape improvements over two draws.
+    pub lookahead: bool,
     /// Re-evaluate tenpai discards for furiten, yaku and base points.
     pub hand_value: bool,
     /// Prioritize common genbutsu at two shanten or worse against riichi.
@@ -21,6 +24,7 @@ impl Default for StrategyConfig {
         Self {
             riichi: true,
             kita: true,
+            lookahead: false,
             hand_value: true,
             defense: true,
         }
@@ -42,12 +46,18 @@ impl StrategyBot {
         let baseline = EfficiencyBot.choose(view)?;
         match (&view.options, &baseline) {
             (LegalOptions::Actions(actions), Choice::Action(Action::Discard(tile))) => {
+                let tile = self
+                    .config
+                    .lookahead
+                    .then(|| lookahead::best(view, actions, *tile))
+                    .flatten()
+                    .unwrap_or(*tile);
                 let (discard, riichi) = self
                     .config
                     .hand_value
-                    .then(|| value::best(view, actions, *tile, self.config.riichi))
+                    .then(|| value::best(view, actions, tile, self.config.riichi))
                     .flatten()
-                    .unwrap_or((*tile, self.config.riichi));
+                    .unwrap_or((tile, self.config.riichi));
                 if self.config.defense {
                     if let Some(safe) = defense::defend(view, actions, discard, 2) {
                         return Some(Choice::Action(Action::Discard(safe)));

@@ -6,6 +6,7 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Added
 
+- Add optional two-draw shanten and shape analysis to `StrategyBot`.
 - Compare non-furiten ron waits, tsumo and hand value for tenpai choices.
 - Defend against riichi with shared safe discards in `StrategyBot`.
 - Add configurable riichi and kita decisions to the new `StrategyBot`.
