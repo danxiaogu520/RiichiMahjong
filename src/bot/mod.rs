@@ -4,7 +4,9 @@ use crate::core::{Action, Response};
 use crate::engine::{Choice, LegalOptions, PlayerView};
 use std::cmp::Reverse;
 mod arena;
+mod strategy;
 pub use arena::{evaluate, BotStats, EvaluationError};
+pub use strategy::{StrategyBot, StrategyConfig};
 
 /// Pick one offered choice using a reproducible, local pseudo-random stream.
 pub struct RandomBot(u64);
