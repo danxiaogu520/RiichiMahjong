@@ -1,10 +1,12 @@
 mod calls;
 mod defense;
 mod lookahead;
+mod placement;
 mod value;
 use super::EfficiencyBot;
 use crate::core::{Action, Response, Tile};
 use crate::engine::{Choice, LegalOptions, PlayerView};
+pub use placement::Objective;
 
 /// Switches for independent policy comparisons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,6 +15,8 @@ pub struct StrategyConfig {
     pub riichi: bool,
     /// Extract North only when the policy would otherwise discard that copy.
     pub kita: bool,
+    /// Placement or hand objective for risk and scoring decisions.
+    pub objective: Objective,
     /// Open only for a supported yaku path, or take a shape-preserving kan.
     pub calls: bool,
     /// Explore both effective draws and shape improvements over two draws.
@@ -27,6 +31,7 @@ impl Default for StrategyConfig {
         Self {
             riichi: true,
             kita: true,
+            objective: Objective::FirstPlace,
             calls: true,
             lookahead: false,
             hand_value: true,
@@ -56,14 +61,15 @@ impl StrategyBot {
                     .then(|| lookahead::best(view, actions, *tile))
                     .flatten()
                     .unwrap_or(*tile);
+                let plan = self.config.objective.plan(view);
                 let (discard, riichi) = self
                     .config
                     .hand_value
-                    .then(|| value::best(view, actions, tile, self.config.riichi))
+                    .then(|| value::best(view, actions, tile, self.config.riichi, plan.target))
                     .flatten()
                     .unwrap_or((tile, self.config.riichi));
                 if self.config.defense {
-                    if let Some(safe) = defense::defend(view, actions, discard, 2) {
+                    if let Some(safe) = defense::defend(view, actions, discard, plan.fold_at) {
                         return Some(Choice::Action(Action::Discard(safe)));
                     }
                 }
