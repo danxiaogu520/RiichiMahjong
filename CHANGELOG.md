@@ -6,6 +6,8 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Added
 
+- Run self-contained examples for scoring, discards, live games, replay, audit, seat views, recovery and the Tokio runner.
+
 - Compare discards with optional seeded Monte Carlo rollouts from observer-visible data.
 - Adapt `StrategyBot` to placement goals, final-round gaps and bonus payments.
 - Consider legal chi, pon and kan with yaku and shape checks.
