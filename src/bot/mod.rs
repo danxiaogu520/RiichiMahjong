@@ -3,6 +3,8 @@
 use crate::core::{Action, Response};
 use crate::engine::{Choice, LegalOptions, PlayerView};
 use std::cmp::Reverse;
+mod arena;
+pub use arena::{evaluate, BotStats, EvaluationError};
 
 /// Pick one offered choice using a reproducible, local pseudo-random stream.
 pub struct RandomBot(u64);
@@ -12,12 +14,9 @@ impl RandomBot {
     }
     pub fn choose(&mut self, view: &PlayerView) -> Option<Choice> {
         let mut index = |n: usize| {
-            // SplitMix64, for repeatable simulations only.
-            self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
-            let mut z = self.0;
-            z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
-            z ^= z >> 31;
+            let mut rng = arena::Stream(self.0);
+            let z = rng.next();
+            self.0 = rng.0;
             ((z as u128 * n as u128) >> 64) as usize
         };
 

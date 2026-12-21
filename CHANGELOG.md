@@ -6,6 +6,7 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Added
 
+- Compare seat-filtered policies with seeded, seat-rotating `bot::evaluate` matches.
 - Analyze unseen effective draws with `PlayerView::remaining_invisible`,
   `PlayerView::discard_analysis`, `DrawAnalysis::remaining_ukeire` and
   `DrawAnalysis::remaining_ukeire_count`.
