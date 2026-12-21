@@ -54,15 +54,18 @@ pub fn parse(bytes: &[u8]) -> Result<Record, ReplayError> {
                 if is_majsoul_json(&val) {
                     return majsoul::parse_json(trimmed);
                 }
-                if val.get("type").and_then(Value::as_str).is_some() {
-                    return mjai::parse_jsonl(trimmed);
+                if is_mjai_event(&val) {
+                    return mjai::parse_jsonl(text);
                 }
-            }
-            // 多行 JSONL（MJAI）
-            if trimmed.lines().filter(|l| !l.trim().is_empty()).count() >= 1 {
-                if let Ok(replay) = mjai::parse_jsonl(trimmed) {
-                    return Ok(replay);
-                }
+            } else if trimmed
+                .lines()
+                .next()
+                .and_then(|line| serde_json::from_str::<Value>(line).ok())
+                .is_some_and(|first| is_mjai_event(&first))
+            {
+                // The first event identifies JSONL. Keep the original line
+                // numbers and propagate any later decoding or replay error.
+                return mjai::parse_jsonl(text);
             }
             return Err(ReplayError::UnsupportedFormat(
                 "unrecognized JSON replay structure".into(),
@@ -70,6 +73,10 @@ pub fn parse(bytes: &[u8]) -> Result<Record, ReplayError> {
         }
     }
     majsoul::parse_protobuf(&raw)
+}
+
+fn is_mjai_event(v: &Value) -> bool {
+    v.get("type").is_some_and(Value::is_string)
 }
 
 fn is_riichi_city_json(v: &Value) -> bool {

@@ -12,6 +12,8 @@ This file tracks user-facing changes to `riichi-mahjong`.
   seat update or recorded observation returns an error.
 - Clear the active round in streamed player views at round and game end,
   matching playback through `Record::view_at`.
+- Preserve MJAI parse errors and original line numbers when importing
+  auto-detected plain or gzipped JSONL.
 
 ## [0.2.0](https://github.com/danxiaogu520/RiichiMahjong/releases/tag/v0.2.0) - 2026-12-21
 
