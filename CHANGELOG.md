@@ -6,6 +6,7 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Added
 
+- Defend against riichi with shared safe discards in `StrategyBot`.
 - Add configurable riichi and kita decisions to the new `StrategyBot`.
 - Compare seat-filtered policies with seeded, seat-rotating `bot::evaluate` matches.
 - Analyze unseen effective draws with `PlayerView::remaining_invisible`,
