@@ -155,9 +155,12 @@ impl EventTracker {
                 let mut dealer_opening_tile = None;
                 for &seat in mode.seats() {
                     let raw = &tehais[seat];
-                    if self.observer.is_some_and(|obs| obs != seat) {
+                    if raw.is_empty() {
+                        // Omitted hands still occupy their opening deal in the wall.
+                        hands[seat] = (None, 13);
+                    } else if self.observer.is_some_and(|obs| obs != seat) {
                         hands[seat] = (None, raw.len());
-                    } else if raw.is_empty() || raw.iter().any(Option::is_none) {
+                    } else if raw.iter().any(Option::is_none) {
                         for (i, face) in raw.iter().enumerate() {
                             if let Some(face) = face {
                                 let tile = pool.resolve(face)?;
