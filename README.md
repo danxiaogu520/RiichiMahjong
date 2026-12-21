@@ -27,18 +27,22 @@ Add `riichi-mahjong` to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-riichi-mahjong = "0.1"
+riichi-mahjong = "0.2"
 ```
 
 Or pick only the features you need:
 
 ```toml
 # Minimal core only (`core`, `rules`, `algorithm`, `engine` — depends only on `serde`)
-riichi-mahjong = { version = "0.1", default-features = false }
+riichi-mahjong = { version = "0.2", default-features = false }
 
 # Enable everything (replay parsers, Tokio runner, local bots)
-riichi-mahjong = { version = "0.1", features = ["full"] }
+riichi-mahjong = { version = "0.2", features = ["full"] }
 ```
+
+**Upgrading from 0.1.0?** See the [migration notes](https://github.com/danxiaogu520/RiichiMahjong/blob/v0.2.0/CHANGELOG.md#migrating-from-010)
+for breaking API, feature and log format changes. If you already use 0.1.1,
+only the dependency version needs to change.
 
 ### Feature Flags
 

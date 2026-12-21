@@ -4,9 +4,15 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ## Unreleased
 
-## [0.1.1](https://github.com/danxiaogu520/RiichiMahjong/releases/tag/v0.1.1) - 2026-12-21
+## [0.2.0](https://github.com/danxiaogu520/RiichiMahjong/releases/tag/v0.2.0) - 2026-12-21
 
-**Breaking changes.** Review the migration notes below before upgrading from 0.1.0.
+This release supersedes 0.1.1, which introduced breaking changes in a patch
+release. The library code is identical to 0.1.1. If you already use 0.1.1,
+change the dependency requirement to `"0.2"` and keep your existing features.
+
+### Migrating from 0.1.0
+
+Change the dependency requirement to `"0.2"`. Replace the `replay` and `mjai` features with `import` and remove `mortal`. Review the API and storage changes below before migrating saved games.
 
 ### Added
 
@@ -72,6 +78,10 @@ This file tracks user-facing changes to `riichi-mahjong`.
 - The built-in Mortal process adapter and the `mortal`, `mjai` and `replay`
   features. Applications now manage external models and pass the current
   seat's view to decision policies.
+
+## [0.1.1](https://github.com/danxiaogu520/RiichiMahjong/releases/tag/v0.1.1) - 2026-12-21
+
+Superseded by 0.2.0. See the changes and migration notes above.
 
 ## [0.1.0](https://github.com/danxiaogu520/RiichiMahjong/releases/tag/v0.1.0) - 2026-12-04
 
