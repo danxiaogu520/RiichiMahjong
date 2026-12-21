@@ -54,6 +54,11 @@ name = "algorithm_perf"
 harness = false
 required-features = ["record"]
 
+[[bench]]
+name = "application_perf"
+harness = false
+required-features = ["import", "runner"]
+
 [[test]]
 name = "replay_import"
 required-features = ["import"]
