@@ -52,6 +52,20 @@ feat(engine)!: require a window ID for choices
 BREAKING CHANGE: Pass the window ID from the current decision to submit a choice.
 ```
 
+## Compatibility during 0.2.x
+
+Keep existing public APIs and feature combinations working throughout 0.2.x.
+Prefer new methods, types and extension traits. Check downstream struct
+literals and exhaustive matches before adding public fields or enum variants.
+Deprecate replaced APIs with a migration example and keep them available
+through the rest of the series. Schedule removals for a later minor release
+with explicit migration notes.
+
+Compare both the minimal core and all features against the v0.2.0 release.
+The automated Rust API check complements review of changes made since that
+release. Check saved Record and EngineLog data, replay formats and protocols
+separately. Keep historical fixtures readable or provide a versioned migration.
+
 ## Local checks
 
 Use stable Rust and the committed lockfile. The minimum supported Rust version
@@ -59,6 +73,8 @@ is listed in [Cargo.toml](Cargo.toml). For code changes, run the relevant
 regression tests and check both ends of the feature matrix.
 
 ```sh
+cargo fmt --all -- --check
+cargo check --locked --lib --target wasm32-unknown-unknown --no-default-features
 cargo test --locked --all-features
 cargo test --locked --no-default-features
 cargo clippy --locked --all-targets --all-features -- -D warnings
