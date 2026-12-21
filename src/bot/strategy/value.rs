@@ -26,7 +26,7 @@ pub(super) fn evaluate(
     v: &PlayerView,
     hand: &Hand,
     melds: &Melds,
-    cut: Tile,
+    cut: Option<Tile>,
     declare: bool,
     unseen: &[Tile],
 ) -> Option<Value> {
@@ -39,7 +39,7 @@ pub(super) fn evaluate(
         v.config.play.tenpai_tiles,
         v.config.mode.tile_set(),
     );
-    let furiten = waits.contains(cut.tile_type())
+    let furiten = cut.is_some_and(|t| waits.contains(t.tile_type()))
         || p.discards
             .as_slice()
             .iter()
@@ -106,13 +106,13 @@ pub(super) fn best(
             continue;
         }
         hand.remove(tile).ok()?;
-        let dama = evaluate(v, &hand, &p.melds, tile, false, &unseen)?;
+        let dama = evaluate(v, &hand, &p.melds, Some(tile), false, &unseen)?;
         let can_declare = riichi && actions.contains(&Action::Riichi(tile));
         // Keep a guaranteed mangan in dama when every live wait has yaku.
         let mut declare =
             can_declare && !(dama.ron > 0 && dama.ron == dama.tsumo && dama.average_ron() >= 2000);
         let value = if declare {
-            evaluate(v, &hand, &p.melds, tile, true, &unseen)?
+            evaluate(v, &hand, &p.melds, Some(tile), true, &unseen)?
         } else {
             dama
         };
@@ -148,7 +148,7 @@ mod tests {
                 v,
                 &hand,
                 &Melds::default(),
-                cut,
+                Some(cut),
                 true,
                 &v.unseen_tiles().unwrap(),
             )
@@ -176,9 +176,9 @@ mod tests {
         let hand: Hand = "123m456p789s1122z".parse().unwrap();
         let cut = TileType::WEST.with_copy(0).unwrap();
         let unseen = v.unseen_tiles().unwrap();
-        let plain = evaluate(&v, &hand, &Melds::default(), cut, false, &unseen).unwrap();
+        let plain = evaluate(&v, &hand, &Melds::default(), Some(cut), false, &unseen).unwrap();
         assert_eq!(plain.ron, 2);
-        let declared = evaluate(&v, &hand, &Melds::default(), cut, true, &unseen).unwrap();
+        let declared = evaluate(&v, &hand, &Melds::default(), Some(cut), true, &unseen).unwrap();
         assert_eq!(declared.ron, 4);
         assert!(declared.ron_sum > plain.ron_sum);
     }
