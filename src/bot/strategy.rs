@@ -1,3 +1,4 @@
+mod defense;
 use super::EfficiencyBot;
 use crate::core::{Action, Tile};
 use crate::engine::{Choice, LegalOptions, PlayerView};
@@ -9,12 +10,15 @@ pub struct StrategyConfig {
     pub riichi: bool,
     /// Extract North only when the policy would otherwise discard that copy.
     pub kita: bool,
+    /// Prioritize common genbutsu at two shanten or worse against riichi.
+    pub defense: bool,
 }
 impl Default for StrategyConfig {
     fn default() -> Self {
         Self {
             riichi: true,
             kita: true,
+            defense: true,
         }
     }
 }
@@ -35,6 +39,11 @@ impl StrategyBot {
         match (&view.options, &baseline) {
             (LegalOptions::Actions(actions), Choice::Action(Action::Discard(tile))) => {
                 let discard = *tile;
+                if self.config.defense {
+                    if let Some(safe) = defense::defend(view, actions, discard, 2) {
+                        return Some(Choice::Action(Action::Discard(safe)));
+                    }
+                }
                 Some(Choice::Action(self.declare(actions, discard)))
             }
             _ => Some(baseline),
