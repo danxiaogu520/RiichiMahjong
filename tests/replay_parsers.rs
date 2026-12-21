@@ -33,6 +33,30 @@ use riichi_mahjong::import::mjai::Event;
 use riichi_mahjong::import::{majsoul, mjai as replay_mjai, parse, riichi_city, tenhou};
 use riichi_mahjong::rules::GameLength;
 
+#[test]
+fn auto_detected_mjai_preserves_line_numbers_and_errors() {
+    use riichi_mahjong::import::ReplayError;
+
+    let input = concat!(
+        "\n",
+        r#"{"type":"start_game","names":["A","B","C","D"]}"#,
+        "\n",
+        r#"{"type":"tsumo","pai":"1p"}"#,
+    );
+    let direct = replay_mjai::parse_jsonl(input).unwrap_err();
+    assert!(direct.to_string().contains("line 3"));
+    assert!(direct.to_string().contains("actor"));
+    assert_eq!(parse(input.as_bytes()).unwrap_err(), direct);
+    assert_eq!(parse(&gzip(input.as_bytes())).unwrap_err(), direct);
+
+    let unknown = br#"{"unrelated":true}
+{"other":false}"#;
+    assert!(matches!(
+        parse(unknown),
+        Err(ReplayError::UnsupportedFormat(_))
+    ));
+}
+
 fn gzip(data: &[u8]) -> Vec<u8> {
     let mut enc = GzEncoder::new(Vec::new(), Compression::default());
     enc.write_all(data).unwrap();
