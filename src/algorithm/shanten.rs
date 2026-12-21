@@ -49,7 +49,10 @@ fn base5(slice: &[u8]) -> usize {
 #[inline(always)]
 fn suit_page(hi: usize) -> usize {
     let offset = hi * 2;
-    usize::from(u16::from_le_bytes([SHANTEN_LOOKUP[offset], SHANTEN_LOOKUP[offset + 1]]))
+    usize::from(u16::from_le_bytes([
+        SHANTEN_LOOKUP[offset],
+        SHANTEN_LOOKUP[offset + 1],
+    ]))
 }
 
 #[inline(always)]
@@ -341,7 +344,8 @@ impl Prepared {
             usize::from(self.nonseq),
             self.groups,
         );
-        self.special.map_or(standard, |s| standard.min(s.distance()))
+        self.special
+            .map_or(standard, |s| standard.min(s.distance()))
     }
 
     #[inline(always)]
@@ -369,31 +373,51 @@ impl Prepared {
                 debug_assert_eq!(pos, 8);
                 1
             };
-            let nl = if add { self.lo[0] + step } else { self.lo[0] - step };
+            let nl = if add {
+                self.lo[0] + step
+            } else {
+                self.lo[0] - step
+            };
             let nk = sanma_man_key_at(nl);
             (0, nl, 0, nk)
         } else if suit == 3 {
             if pos < 5 {
                 let step = POW5_HONOR_HI[pos];
-                let nh = if add { self.hi[3] + step } else { self.hi[3] - step };
+                let nh = if add {
+                    self.hi[3] + step
+                } else {
+                    self.hi[3] - step
+                };
                 let np = honor_page(nh);
                 let nk = honor_key_at(np, self.lo[3]);
                 (nh, self.lo[3], np, nk)
             } else {
                 let step = POW5_HONOR_LO[pos - 5];
-                let nl = if add { self.lo[3] + step } else { self.lo[3] - step };
+                let nl = if add {
+                    self.lo[3] + step
+                } else {
+                    self.lo[3] - step
+                };
                 let nk = honor_key_at(self.page[3], nl);
                 (self.hi[3], nl, self.page[3], nk)
             }
         } else if pos < 6 {
             let step = POW5_SUIT_HI[pos];
-            let nh = if add { self.hi[suit] + step } else { self.hi[suit] - step };
+            let nh = if add {
+                self.hi[suit] + step
+            } else {
+                self.hi[suit] - step
+            };
             let np = suit_page(nh);
             let nk = suit_key_at(np, self.lo[suit]);
             (nh, self.lo[suit], np, nk)
         } else {
             let step = POW5_SUIT_LO[pos - 6];
-            let nl = if add { self.lo[suit] + step } else { self.lo[suit] - step };
+            let nl = if add {
+                self.lo[suit] + step
+            } else {
+                self.lo[suit] - step
+            };
             let nk = suit_key_at(self.page[suit], nl);
             (self.hi[suit], nl, self.page[suit], nk)
         };
@@ -454,7 +478,9 @@ impl Prepared {
                 }
             }
         };
-        change.special.map_or(standard, |s| standard.min(s.distance()))
+        change
+            .special
+            .map_or(standard, |s| standard.min(s.distance()))
     }
 
     #[inline(always)]
@@ -494,8 +520,7 @@ impl Prepared {
             }
             TileSet::ThreePlayer => {
                 if suit == 1 || suit == 2 {
-                    let two =
-                        merge_two(usize::from(next.keys[1]), usize::from(next.keys[2])) as u8;
+                    let two = merge_two(usize::from(next.keys[1]), usize::from(next.keys[2])) as u8;
                     next.two_others[0] = two;
                     next.numbers = two;
                 } else {
@@ -524,7 +549,11 @@ impl Prepared {
     #[inline(always)]
     fn improving_draws_in<const SANMA: bool>(&self, distance: u8) -> TileMask {
         let mut result = TileMask::EMPTY;
-        let tile_set = if SANMA { TileSet::ThreePlayer } else { TileSet::FourPlayer };
+        let tile_set = if SANMA {
+            TileSet::ThreePlayer
+        } else {
+            TileSet::FourPlayer
+        };
         for kind in tile_set.tile_types() {
             let held = self.counts.get(kind);
             if held < 4
@@ -539,7 +568,9 @@ impl Prepared {
 }
 
 fn copies(counts: &TileCounts, mask: TileMask) -> u16 {
-    mask.into_iter().map(|kind| u16::from(4 - counts.get(kind))).sum()
+    mask.into_iter()
+        .map(|kind| u16::from(4 - counts.get(kind)))
+        .sum()
 }
 
 /// Reusable analysis of a `3n+1` concealed hand before drawing.
@@ -553,13 +584,16 @@ pub struct DrawAnalysis {
 impl DrawAnalysis {
     pub fn new(counts: &TileCounts, tile_set: TileSet) -> Option<Self> {
         let total = counts.total();
-        (total % 3 == 1 && counts_in_tile_set(counts, tile_set)).then(|| {
-            Self::from_prepared(Prepared::new(counts, usize::from(total / 3), tile_set))
-        })
+        (total % 3 == 1 && counts_in_tile_set(counts, tile_set))
+            .then(|| Self::from_prepared(Prepared::new(counts, usize::from(total / 3), tile_set)))
     }
 
     fn from_prepared(prepared: Prepared) -> Self {
-        Self { distance: prepared.distance(), prepared, effective: OnceLock::new() }
+        Self {
+            distance: prepared.distance(),
+            prepared,
+            effective: OnceLock::new(),
+        }
     }
 
     pub fn counts(&self) -> &TileCounts {
@@ -575,7 +609,11 @@ impl DrawAnalysis {
     }
 
     pub fn wait_mask(&self) -> TileMask {
-        if self.distance == 1 { self.ukeire_mask() } else { TileMask::EMPTY }
+        if self.distance == 1 {
+            self.ukeire_mask()
+        } else {
+            TileMask::EMPTY
+        }
     }
 
     pub fn ukeire_mask(&self) -> TileMask {
@@ -610,7 +648,9 @@ impl DrawAnalysis {
 
     /// Total unseen copies across [`Self::remaining_ukeire`].
     pub fn remaining_ukeire_count(&self, unseen: &[u8; 34]) -> u16 {
-        self.remaining_ukeire(unseen).map(|(_, n)| u16::from(n)).sum()
+        self.remaining_ukeire(unseen)
+            .map(|(_, n)| u16::from(n))
+            .sum()
     }
 
     pub fn improvements_mask(&self) -> TileMask {
@@ -629,7 +669,9 @@ impl DrawAnalysis {
             if remaining.is_empty() {
                 break;
             }
-            let Some(sub) = self.prepared.without(discard) else { continue };
+            let Some(sub) = self.prepared.without(discard) else {
+                continue;
+            };
             let sub_distance = sub.distance();
             debug_assert!((self.distance..=self.distance + 1).contains(&sub_distance));
             for draw in remaining.difference(TileMask::singleton(discard)) {
@@ -640,7 +682,9 @@ impl DrawAnalysis {
                     continue;
                 }
                 let mut after = sub.counts;
-                after.add(draw).expect("addable draw after removing a different kind");
+                after
+                    .add(draw)
+                    .expect("addable draw after removing a different kind");
                 let mask = if self.distance == 1 {
                     tenpai_wait_mask(&after)
                 } else {
@@ -722,10 +766,20 @@ pub(super) mod reference {
 
     const INF: u8 = 15;
     const CARRIES: [(u8, u8); 15] = [
-        (0, 0), (0, 1), (0, 2), (0, 3), (0, 4),
-        (1, 0), (1, 1), (1, 2), (1, 3),
-        (2, 0), (2, 1), (2, 2),
-        (3, 0), (3, 1),
+        (0, 0),
+        (0, 1),
+        (0, 2),
+        (0, 3),
+        (0, 4),
+        (1, 0),
+        (1, 1),
+        (1, 2),
+        (1, 3),
+        (2, 0),
+        (2, 1),
+        (2, 2),
+        (3, 0),
+        (3, 1),
         (4, 0),
     ];
 
@@ -752,7 +806,11 @@ pub(super) mod reference {
                 let base = s2 + s1;
                 let max_seq = if can_start_seq { 4 - base } else { 0 };
                 for s0 in 0..=max_seq {
-                    let ncid = if allow_sequences { carry_index(s1, s0) } else { 0 };
+                    let ncid = if allow_sequences {
+                        carry_index(s1, s0)
+                    } else {
+                        0
+                    };
                     let rem = 4 - base - s0;
                     for triplet in 0..=u8::from(rem >= 3) {
                         let dg = usize::from(s0 + triplet);
@@ -795,7 +853,8 @@ pub(super) mod reference {
         let key: [u8; 9] = counts.try_into().expect("9-tile suit slice");
         SUIT_CACHE.with(|cache| {
             let mut map = cache.borrow_mut();
-            *map.entry(key).or_insert_with(|| compute_suit_row(&key, true))
+            *map.entry(key)
+                .or_insert_with(|| compute_suit_row(&key, true))
         })
     }
 
@@ -803,7 +862,8 @@ pub(super) mod reference {
         let key: [u8; 7] = counts.try_into().expect("7-tile honor slice");
         HONOR_CACHE.with(|cache| {
             let mut map = cache.borrow_mut();
-            *map.entry(key).or_insert_with(|| compute_suit_row(&key, false))
+            *map.entry(key)
+                .or_insert_with(|| compute_suit_row(&key, false))
         })
     }
 
@@ -811,7 +871,8 @@ pub(super) mod reference {
         let key = [man1, man9];
         SANMA_MAN_CACHE.with(|cache| {
             let mut map = cache.borrow_mut();
-            *map.entry(key).or_insert_with(|| compute_suit_row(&key, false))
+            *map.entry(key)
+                .or_insert_with(|| compute_suit_row(&key, false))
         })
     }
 
@@ -953,7 +1014,9 @@ pub(super) mod reference {
                     continue;
                 }
                 let mut after = drawn;
-                after.remove(discard).expect("discard is present in the original hand");
+                after
+                    .remove(discard)
+                    .expect("discard is present in the original hand");
                 if shanten(&after, tile_set) == current
                     && theoretical_count(&after, &ukeire_at(&after, current, tile_set))
                         > original_count
@@ -1040,7 +1103,10 @@ mod tests {
         let imp = improvements(&counts, TileSet::ThreePlayer);
         assert_eq!(imp, reference::improvements(&counts, TileSet::ThreePlayer));
         for &flag in &imp[1..8] {
-            assert!(!flag, "excluded 2m..8m must never appear in Sanma improvements");
+            assert!(
+                !flag,
+                "excluded 2m..8m must never appear in Sanma improvements"
+            );
         }
 
         // 含 2m..8m 的手牌在三麻牌组下无效。
@@ -1079,13 +1145,21 @@ mod tests {
             let mut counts = hand(before);
             assert_eq!(shanten(&counts, TileSet::FourPlayer), 0, "{before}");
             counts.add(win).expect("available winning tile");
-            assert_eq!(shanten(&counts, TileSet::FourPlayer), -1, "{before} + {win}");
+            assert_eq!(
+                shanten(&counts, TileSet::FourPlayer),
+                -1,
+                "{before} + {win}"
+            );
         }
 
         assert_eq!(shanten(&hand("12m"), TileSet::FourPlayer), 0);
         assert_eq!(shanten(&hand("135m1z"), TileSet::FourPlayer), 1);
         for notation in ["", "123m", "111123m", "123m456p789s", "123m456p789s123z"] {
-            assert_eq!(shanten(&hand(notation), TileSet::FourPlayer), i8::MAX, "{notation}");
+            assert_eq!(
+                shanten(&hand(notation), TileSet::FourPlayer),
+                i8::MAX,
+                "{notation}"
+            );
         }
         for notation in ["", "11m", "123m", "111123m", "123456789m12344p"] {
             let counts = hand(notation);
@@ -1105,14 +1179,24 @@ mod tests {
             assert!(decompose_hand(&counts, blocked).is_empty());
             let effective = ukeire(&counts, TileSet::FourPlayer);
             for tile in TileType::all() {
-                assert_eq!(effective[tile.index()], tile != blocked, "{notation}, {tile}");
+                assert_eq!(
+                    effective[tile.index()],
+                    tile != blocked,
+                    "{notation}, {tile}"
+                );
             }
         }
 
         // 111123m 单独是六张；放回合法张数后，111 + 123 是可用的两组。
         let counts = hand("111123m1z");
         assert_eq!(shanten(&counts, TileSet::FourPlayer), 0);
-        assert_eq!(ukeire(&counts, TileSet::FourPlayer).iter().filter(|&&v| v).count(), 1);
+        assert_eq!(
+            ukeire(&counts, TileSet::FourPlayer)
+                .iter()
+                .filter(|&&v| v)
+                .count(),
+            1
+        );
         assert!(ukeire(&counts, TileSet::FourPlayer)[TileType::EAST.index()]);
         assert!(!ukeire(&counts, TileSet::FourPlayer)[TileType::MAN_1.index()]);
         assert_eq!(shanten(&hand("111123m11z"), TileSet::FourPlayer), -1);
@@ -1130,7 +1214,11 @@ mod tests {
             ("119m19p19s123456z", 0),
             ("19m19p19s123456z2m", 1),
         ] {
-            assert_eq!(shanten(&hand(notation), TileSet::FourPlayer), expected, "{notation}");
+            assert_eq!(
+                shanten(&hand(notation), TileSet::FourPlayer),
+                expected,
+                "{notation}"
+            );
         }
 
         // 四个不同对子共八张，不能用缩小的七对子规则认定成形。
@@ -1185,11 +1273,18 @@ mod tests {
 
         // 333m5p 只单骑 5p。摸 4m 切 5p 后，保留听牌且出现两面解释。
         let tanki = hand("333m5p");
-        assert_eq!(theoretical_count(&tanki, &ukeire(&tanki, TileSet::FourPlayer)), 3);
+        assert_eq!(
+            theoretical_count(&tanki, &ukeire(&tanki, TileSet::FourPlayer)),
+            3
+        );
         assert!(improvements(&tanki, TileSet::FourPlayer)[TileType::MAN_4.index()]);
         let by_tile = waits(&hand("3334m"));
         for tile in [TileType::MAN_2, TileType::MAN_5] {
-            assert!(by_tile[tile.index()].as_ref().expect("wait").kinds.contains(&WaitKind::Ryanmen));
+            assert!(by_tile[tile.index()]
+                .as_ref()
+                .expect("wait")
+                .kinds
+                .contains(&WaitKind::Ryanmen));
         }
 
         // 同样三枚的单骑平移不是改良。
@@ -1207,7 +1302,10 @@ mod tests {
         assert_eq!(shanten(&before, TileSet::FourPlayer), 1);
         assert_eq!(shanten(&after, TileSet::FourPlayer), 1);
         assert_eq!(theoretical_count(&before, &effective), 17);
-        assert_eq!(theoretical_count(&after, &ukeire(&after, TileSet::FourPlayer)), 20);
+        assert_eq!(
+            theoretical_count(&after, &ukeire(&after, TileSet::FourPlayer)),
+            20
+        );
         assert!(changes[TileType::MAN_3.index()]);
         for tile in TileType::all() {
             assert!(!(effective[tile.index()] && changes[tile.index()]));
@@ -1219,7 +1317,11 @@ mod tests {
         let current = shanten(counts, tile_set);
         let waiting = waits(counts);
         let effective = ukeire(counts, tile_set);
-        assert_eq!(current == 0, waiting.iter().any(Option::is_some), "{counts:?}");
+        assert_eq!(
+            current == 0,
+            waiting.iter().any(Option::is_some),
+            "{counts:?}"
+        );
 
         for tile in tile_set.tile_types() {
             let index = tile.index();

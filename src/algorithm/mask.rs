@@ -149,7 +149,11 @@ mod tests {
         let mut even = TileMask::EMPTY;
         let mut odd = TileMask::EMPTY;
         for tile in TileType::all() {
-            let set = if tile.index().is_multiple_of(2) { &mut even } else { &mut odd };
+            let set = if tile.index().is_multiple_of(2) {
+                &mut even
+            } else {
+                &mut odd
+            };
             assert!(set.insert(tile));
             assert!(!set.insert(tile));
             assert_eq!(TileMask::singleton(tile).bits(), 1u64 << tile.index());

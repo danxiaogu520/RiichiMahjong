@@ -27,7 +27,10 @@ pub(super) fn regular_points(han: u128, fu: u16, rules: &AgariRules) -> u32 {
 pub(super) fn base_points(han: &HanResult, fu: &FuResult, rules: &AgariRules) -> u32 {
     match han {
         HanResult::Yakuman { items } => {
-            8000 * items.iter().map(|item| u32::from(item.multiplier)).sum::<u32>()
+            8000 * items
+                .iter()
+                .map(|item| u32::from(item.multiplier))
+                .sum::<u32>()
         }
         HanResult::Regular { .. } => match fu.scoring_fu() {
             Some(fu) => regular_points(han.total_han().expect("regular han result"), fu, rules),
@@ -48,10 +51,19 @@ mod tests {
         let mut rules = GameConfig::majsoul(GameMode::FourPlayer, GameLength::Hanchan).agari;
         rules.kiriage_mangan = false;
         for (han, fu, points) in [
-            (1, 30, 240), (2, 25, 400), (3, 60, 1920), (4, 30, 1920),
-            (3, 70, 2000), (4, 40, 2000), (5, 20, 2000),
-            (6, 20, 3000), (7, 40, 3000), (8, 25, 4000), (10, 40, 4000),
-            (11, 30, 6000), (12, 30, 6000),
+            (1, 30, 240),
+            (2, 25, 400),
+            (3, 60, 1920),
+            (4, 30, 1920),
+            (3, 70, 2000),
+            (4, 40, 2000),
+            (5, 20, 2000),
+            (6, 20, 3000),
+            (7, 40, 3000),
+            (8, 25, 4000),
+            (10, 40, 4000),
+            (11, 30, 6000),
+            (12, 30, 6000),
         ] {
             assert_eq!(regular_points(han, fu, &rules), points, "{han} han {fu} fu");
         }

@@ -42,33 +42,52 @@ impl fmt::Display for CoreError {
             Self::InvalidTileId(id) => write!(f, "tile id {id} is outside 0..=135"),
             Self::NotWind(tile_type) => write!(f, "{tile_type} is not a seat wind"),
             Self::InvalidSeatForMode { seat, mode } => {
-                write!(f, "seat {} is not active in {mode:?}", seat.wind_tile_type())
+                write!(
+                    f,
+                    "seat {} is not active in {mode:?}",
+                    seat.wind_tile_type()
+                )
             }
             Self::InvalidSeatMapLength(len) => {
                 write!(f, "expected 3 or 4 seat entries, found {len}")
             }
             Self::DuplicateTile(tile) => write!(f, "duplicate physical tile {}", tile.id()),
-            Self::TileNotInHand(tile) => write!(f, "physical tile {} is not in the hand", tile.id()),
+            Self::TileNotInHand(tile) => {
+                write!(f, "physical tile {} is not in the hand", tile.id())
+            }
             Self::HandNotSorted => f.write_str("hand tiles are not sorted by physical id"),
-            Self::InvalidChi => f.write_str("chi requires three consecutive tiles of one number suit"),
+            Self::InvalidChi => {
+                f.write_str("chi requires three consecutive tiles of one number suit")
+            }
             Self::DifferentTileTypes => f.write_str("pon and kan require tiles of the same type"),
             Self::TooManyMelds => f.write_str("a player can have at most four melds"),
             Self::InvalidMeldIndex(index) => write!(f, "invalid meld index {index}"),
             Self::NotPon => f.write_str("only a pon can be upgraded to a kakan"),
             Self::KakanRequiresUpgrade => f.write_str("a kakan must upgrade an existing pon"),
-            Self::NotNorthTile(tile) => write!(f, "kita requires a north tile, found {}", tile.tile_type()),
+            Self::NotNorthTile(tile) => {
+                write!(f, "kita requires a north tile, found {}", tile.tile_type())
+            }
             Self::TooManyKitas => f.write_str("a player can have at most four kita tiles"),
             Self::InvalidDiscardIndex(index) => write!(f, "invalid discard index {index}"),
-            Self::DiscardAlreadyCalled(index) => write!(f, "discard {index} has already been called"),
+            Self::DiscardAlreadyCalled(index) => {
+                write!(f, "discard {index} has already been called")
+            }
             Self::MeldAlreadyReferenced(meld_ref) => write!(
                 f,
                 "meld {} of seat {} already has a called discard in this history",
                 meld_ref.meld_index,
                 meld_ref.seat.index()
             ),
-            Self::InvalidWallLength(len) => write!(f, "expected 108 or 136 wall tiles, found {len}"),
+            Self::InvalidWallLength(len) => {
+                write!(f, "expected 108 or 136 wall tiles, found {len}")
+            }
             Self::InvalidWallTile(tile) => {
-                write!(f, "tile {} ({}) does not belong to this wall's tile set", tile.id(), tile.tile_type())
+                write!(
+                    f,
+                    "tile {} ({}) does not belong to this wall's tile set",
+                    tile.id(),
+                    tile.tile_type()
+                )
             }
             Self::InvalidWallPointers { front, back } => {
                 write!(f, "invalid wall pointers front={front}, back={back}")

@@ -210,7 +210,15 @@ mod tests {
         assert_eq!(counts.to_string().parse::<TileCounts>(), Ok(counts));
         assert_eq!("".parse::<TileCounts>(), Ok(TileCounts::default()));
 
-        for invalid in ["123", "m", "0z", "8z", "12 m", "11111m", "123456789m123456p"] {
+        for invalid in [
+            "123",
+            "m",
+            "0z",
+            "8z",
+            "12 m",
+            "11111m",
+            "123456789m123456p",
+        ] {
             assert!(invalid.parse::<TileCounts>().is_err(), "{invalid}");
         }
     }

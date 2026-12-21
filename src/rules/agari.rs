@@ -64,7 +64,9 @@ impl<'de> Deserialize<'de> for AkaTileSet {
                     return Err(serde::de::Error::custom(CoreError::DuplicateTile(pair[0])));
                 }
                 std::cmp::Ordering::Greater => {
-                    return Err(serde::de::Error::custom("aka tile set must be sorted by physical id"));
+                    return Err(serde::de::Error::custom(
+                        "aka tile set must be sorted by physical id",
+                    ));
                 }
                 std::cmp::Ordering::Less => {}
             }
@@ -91,9 +93,21 @@ pub enum AkaDora {
 }
 
 impl AkaDora {
-    pub const STANDARD_FOUR_PLAYER: Self = Self::RedFives { man: 1, pin: 1, sou: 1 };
-    pub const STANDARD_THREE_PLAYER: Self = Self::RedFives { man: 0, pin: 1, sou: 1 };
-    pub const THREE_PLAYER_FOUR_RED: Self = Self::RedFives { man: 0, pin: 2, sou: 2 };
+    pub const STANDARD_FOUR_PLAYER: Self = Self::RedFives {
+        man: 1,
+        pin: 1,
+        sou: 1,
+    };
+    pub const STANDARD_THREE_PLAYER: Self = Self::RedFives {
+        man: 0,
+        pin: 1,
+        sou: 1,
+    };
+    pub const THREE_PLAYER_FOUR_RED: Self = Self::RedFives {
+        man: 0,
+        pin: 2,
+        sou: 2,
+    };
 
     pub const fn is_enabled(self) -> bool {
         match self {

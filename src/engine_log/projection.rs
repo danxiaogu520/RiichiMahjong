@@ -1,26 +1,31 @@
 use serde::{Deserialize, Serialize};
 
-use crate::core::{
-    Action, Discard, Hand, Meld, Response, Seat, SeatMap, Tile,
-    TileType,
-};
+use crate::core::{Action, Discard, Hand, Meld, Response, Seat, SeatMap, Tile, TileType};
 use crate::engine::{
-    ActionTurn, DiscardRef, EndReason, EndResult, FuritenState, GameChange,
-    GameResult, GameStage, GameState, KanProposal, Phase, ResponseSlot, ResponseSource,
-    RiichiKind, RiichiSticks, RoundPlay, WindowId,
+    ActionTurn, DiscardRef, EndReason, EndResult, FuritenState, GameChange, GameResult, GameStage,
+    GameState, KanProposal, Phase, ResponseSlot, ResponseSource, RiichiKind, RiichiSticks,
+    RoundPlay, WindowId,
 };
 use crate::rules::GameConfig;
 
-use super::{LogEntry, EngineLog, LogError};
+use super::{EngineLog, LogEntry, LogError};
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(transparent)]
 pub struct SeatCursor(u64);
 
 impl SeatCursor {
-    pub const fn new(value: u64) -> Self { Self(value) }
-    pub const fn raw(self) -> u64 { self.0 }
-    pub fn next(self) -> Option<Self> { self.0.checked_add(1).map(Self) }
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+    pub fn next(self) -> Option<Self> {
+        self.0.checked_add(1).map(Self)
+    }
 }
 
 pub use crate::engine::PublicPlayer;
@@ -28,9 +33,18 @@ pub use crate::engine::PublicPlayer;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum SeatDecision {
-    Actions { window_id: WindowId, options: Vec<Action> },
-    Responses { window_id: WindowId, options: Vec<Response> },
-    Locked { window_id: WindowId, response: Response },
+    Actions {
+        window_id: WindowId,
+        options: Vec<Action>,
+    },
+    Responses {
+        window_id: WindowId,
+        options: Vec<Response>,
+    },
+    Locked {
+        window_id: WindowId,
+        response: Response,
+    },
 }
 
 impl SeatDecision {
@@ -44,7 +58,10 @@ impl SeatDecision {
                 window_id: *window_id,
                 options: crate::engine::deduplicate_responses(options, aka),
             },
-            Self::Locked { window_id, response } => Self::Locked {
+            Self::Locked {
+                window_id,
+                response,
+            } => Self::Locked {
                 window_id: *window_id,
                 response: response.clone(),
             },
@@ -55,17 +72,32 @@ impl SeatDecision {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum SeatKan {
-    Ankan { tiles: [Tile; 4] },
-    Kakan { tile: Tile, meld_index: usize, pon_tiles: [Tile; 2], pon_called: Tile },
+    Ankan {
+        tiles: [Tile; 4],
+    },
+    Kakan {
+        tile: Tile,
+        meld_index: usize,
+        pon_tiles: [Tile; 2],
+        pon_called: Tile,
+    },
 }
 
 impl From<KanProposal> for SeatKan {
     fn from(value: KanProposal) -> Self {
         match value {
             KanProposal::Ankan { tiles, .. } => Self::Ankan { tiles },
-            KanProposal::Kakan { tile, meld_index, pon_tiles, pon_called } => {
-                Self::Kakan { tile, meld_index, pon_tiles, pon_called }
-            }
+            KanProposal::Kakan {
+                tile,
+                meld_index,
+                pon_tiles,
+                pon_called,
+            } => Self::Kakan {
+                tile,
+                meld_index,
+                pon_tiles,
+                pon_called,
+            },
         }
     }
 }
@@ -74,15 +106,26 @@ impl From<KanProposal> for SeatKan {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum SeatPhase {
     Start,
-    Draw { seat: Seat, rinshan: bool },
-    Action { seat: Seat },
+    Draw {
+        seat: Seat,
+        rinshan: bool,
+    },
+    Action {
+        seat: Seat,
+    },
     DiscardResponse {
         discard: DiscardRef,
         #[serde(deserialize_with = "Option::<RiichiKind>::deserialize")]
         pending_riichi: Option<RiichiKind>,
     },
-    KanResponse { seat: Seat, proposal: SeatKan },
-    KitaResponse { seat: Seat, tile: Tile },
+    KanResponse {
+        seat: Seat,
+        proposal: SeatKan,
+    },
+    KitaResponse {
+        seat: Seat,
+        tile: Tile,
+    },
     End,
 }
 
@@ -143,12 +186,19 @@ pub struct SeatObservation {
 fn visible_phase(phase: &Phase, observer: Seat) -> (SeatPhase, Option<SeatDecision>) {
     match phase {
         Phase::Start => (SeatPhase::Start, None),
-        Phase::Draw { seat, rinshan, .. } => (SeatPhase::Draw { seat: *seat, rinshan: *rinshan }, None),
+        Phase::Draw { seat, rinshan, .. } => (
+            SeatPhase::Draw {
+                seat: *seat,
+                rinshan: *rinshan,
+            },
+            None,
+        ),
         Phase::End { .. } => (SeatPhase::End, None),
         Phase::Action(action) => {
             let w = &action.window;
             let decision = (observer == w.seat).then(|| SeatDecision::Actions {
-                window_id: w.window_id, options: w.options.clone(),
+                window_id: w.window_id,
+                options: w.options.clone(),
             });
             (SeatPhase::Action { seat: w.seat }, decision)
         }
@@ -157,19 +207,31 @@ fn visible_phase(phase: &Phase, observer: Seat) -> (SeatPhase, Option<SeatDecisi
             let decision = match &w.slots[observer] {
                 ResponseSlot::Ineligible => None,
                 ResponseSlot::Pending { options } => Some(SeatDecision::Responses {
-                    window_id: w.window_id, options: options.clone(),
+                    window_id: w.window_id,
+                    options: options.clone(),
                 }),
                 ResponseSlot::Locked(answer) => Some(SeatDecision::Locked {
-                    window_id: w.window_id, response: answer.to_owned(),
+                    window_id: w.window_id,
+                    response: answer.to_owned(),
                 }),
             };
             let phase = match response.source {
-                ResponseSource::Discard { seat, discard_index, pending_riichi, .. } => SeatPhase::DiscardResponse {
-                    discard: DiscardRef { seat, discard_index }, pending_riichi,
+                ResponseSource::Discard {
+                    seat,
+                    discard_index,
+                    pending_riichi,
+                    ..
+                } => SeatPhase::DiscardResponse {
+                    discard: DiscardRef {
+                        seat,
+                        discard_index,
+                    },
+                    pending_riichi,
                 },
-                ResponseSource::Kan { seat, proposal, .. } => {
-                    SeatPhase::KanResponse { seat, proposal: proposal.into() }
-                }
+                ResponseSource::Kan { seat, proposal, .. } => SeatPhase::KanResponse {
+                    seat,
+                    proposal: proposal.into(),
+                },
                 ResponseSource::Kita { seat, tile, .. } => SeatPhase::KitaResponse { seat, tile },
             };
             (phase, decision)
@@ -184,13 +246,18 @@ fn held_draw(phase: &Phase) -> Option<(Seat, Tile)> {
             ActionTurn::AfterCall { .. } => None,
         },
         Phase::Response(response) => match response.source {
-            ResponseSource::Kan { seat, drawn_tile, .. }
-            | ResponseSource::Kita { seat, drawn_tile, .. } => Some((seat, drawn_tile)),
+            ResponseSource::Kan {
+                seat, drawn_tile, ..
+            }
+            | ResponseSource::Kita {
+                seat, drawn_tile, ..
+            } => Some((seat, drawn_tile)),
             _ => None,
         },
-        Phase::End { reason: EndReason::Tsumo { winner }, result } => {
-            result.agari.as_ref().map(|a| (*winner, a.winning_tile))
-        }
+        Phase::End {
+            reason: EndReason::Tsumo { winner },
+            result,
+        } => result.agari.as_ref().map(|a| (*winner, a.winning_tile)),
         _ => None,
     }
 }
@@ -200,30 +267,52 @@ fn held_draw(phase: &Phase) -> Option<(Seat, Tile)> {
 /// Returns an error for an inactive observer or invalid snapshot fields.
 pub fn project_state(state: &GameState, observer: Seat) -> Result<SeatObservation, LogError> {
     if !state.config.mode.contains_seat(observer) {
-        return Err(LogError::invalid(None, "observer seat is not active in this game mode"));
+        return Err(LogError::invalid(
+            None,
+            "observer seat is not active in this game mode",
+        ));
     }
-    state.validate_snapshot_fields().map_err(|e| LogError::invalid(None, e.to_string()))?;
+    state
+        .validate_snapshot_fields()
+        .map_err(|e| LogError::invalid(None, e.to_string()))?;
     let mut last_settlement = None;
     let stage = match &state.stage {
         GameStage::Finished(game) => SeatStage::Finished(game.clone()),
         GameStage::InRound(round) => match &round.play {
             RoundPlay::AwaitWall => SeatStage::AwaitWall {
-                round_wind: round.round_wind, kyoku: round.kyoku, honba: round.honba,
+                round_wind: round.round_wind,
+                kyoku: round.kyoku,
+                honba: round.honba,
             },
-            RoundPlay::Playing { wall, players, revealed_indicator_count, phase } => {
+            RoundPlay::Playing {
+                wall,
+                players,
+                revealed_indicator_count,
+                phase,
+            } => {
                 let draw = held_draw(phase);
                 let own = &players[observer];
                 let mut hand = own.hand.clone();
-                let drawn_tile = if let Some((seat, tile)) = draw.filter(|(seat, _)| *seat == observer) {
-                    let opening = state.round_view().is_some_and(|view| view.deals_initial_fourteen(seat, false))
+                let drawn_tile = if let Some((seat, tile)) =
+                    draw.filter(|(seat, _)| *seat == observer)
+                {
+                    let opening = state
+                        .round_view()
+                        .is_some_and(|view| view.deals_initial_fourteen(seat, false))
                         && match phase {
-                            Phase::Action(action) => matches!(action.turn, ActionTurn::AfterDraw { rinshan: false, .. }),
-                            Phase::Response(response) => matches!(response.source,
-                                ResponseSource::Kan { rinshan: false, .. } | ResponseSource::Kita { rinshan: false, .. }),
+                            Phase::Action(action) => {
+                                matches!(action.turn, ActionTurn::AfterDraw { rinshan: false, .. })
+                            }
+                            Phase::Response(response) => matches!(
+                                response.source,
+                                ResponseSource::Kan { rinshan: false, .. }
+                                    | ResponseSource::Kita { rinshan: false, .. }
+                            ),
                             _ => false,
                         };
                     if opening {
-                        hand.insert(tile).map_err(|e| LogError::invalid(None, e.to_string()))?;
+                        hand.insert(tile)
+                            .map_err(|e| LogError::invalid(None, e.to_string()))?;
                         None
                     } else {
                         Some(tile)
@@ -233,10 +322,15 @@ pub fn project_state(state: &GameState, observer: Seat) -> Result<SeatObservatio
                 };
                 let (public_phase, decision) = visible_phase(phase, observer);
                 if let Phase::End { reason, result } = phase {
-                    last_settlement = Some(SeatRoundEnd { reason: reason.clone(), result: result.clone() });
+                    last_settlement = Some(SeatRoundEnd {
+                        reason: reason.clone(),
+                        result: result.clone(),
+                    });
                 }
                 SeatStage::Playing(Box::new(SeatRound {
-                    round_wind: round.round_wind, kyoku: round.kyoku, honba: round.honba,
+                    round_wind: round.round_wind,
+                    kyoku: round.kyoku,
+                    honba: round.honba,
                     players: SeatMap::from_fn(state.config.mode, |seat| {
                         let p = &players[seat];
                         PublicPlayer {
@@ -252,17 +346,23 @@ pub fn project_state(state: &GameState, observer: Seat) -> Result<SeatObservatio
                     drawn_tile,
                     furiten: own.furiten,
                     dora_indicators: (0..usize::from(*revealed_indicator_count))
-                        .filter_map(|i| wall.dora_indicator(i)).collect(),
+                        .filter_map(|i| wall.dora_indicator(i))
+                        .collect(),
                     live_remaining: wall.live_remaining(),
                     rinshan_remaining: wall.rinshan_remaining(),
-                    phase: public_phase, decision,
+                    phase: public_phase,
+                    decision,
                 }))
             }
         },
     };
     Ok(SeatObservation {
-        observer, config: state.config.clone(), points: state.points,
-        riichi_sticks: state.riichi_sticks, stage, last_settlement,
+        observer,
+        config: state.config.clone(),
+        points: state.points,
+        riichi_sticks: state.riichi_sticks,
+        stage,
+        last_settlement,
     })
 }
 
@@ -275,32 +375,77 @@ pub enum SeatVisibleChange {
         round_wind: TileType,
         #[serde(deserialize_with = "crate::engine::read_kyoku")]
         kyoku: u8,
-        honba: u16, points: SeatMap<i32>, riichi_sticks: RiichiSticks,
-        hand: Hand, concealed_counts: SeatMap<usize>, initial_dora_indicator: Tile,
+        honba: u16,
+        points: SeatMap<i32>,
+        riichi_sticks: RiichiSticks,
+        hand: Hand,
+        concealed_counts: SeatMap<usize>,
+        initial_dora_indicator: Tile,
     },
-    DoraIndicatorRevealed { dora_indicator: Tile },
+    DoraIndicatorRevealed {
+        dora_indicator: Tile,
+    },
     TileDrawn {
         seat: Seat,
         #[serde(deserialize_with = "Option::<Tile>::deserialize")]
         tile: Option<Tile>,
         rinshan: bool,
     },
-    TileDiscarded { seat: Seat, discard_index: usize, discard: Discard },
-    ResponseLocked { window_id: WindowId, seat: Seat, response: Response },
-    RiichiDeclared { seat: Seat, declaration: usize },
-    RiichiEstablished { seat: Seat, kind: RiichiKind, declaration: usize },
-    IppatsuEnded { seat: Seat },
-    FuritenChanged { seat: Seat, furiten: FuritenState },
-    ChiPonEstablished { seat: Seat, meld_index: usize, meld: Meld, called_discard: DiscardRef },
-    KanDeclared { seat: Seat, proposal: SeatKan },
+    TileDiscarded {
+        seat: Seat,
+        discard_index: usize,
+        discard: Discard,
+    },
+    ResponseLocked {
+        window_id: WindowId,
+        seat: Seat,
+        response: Response,
+    },
+    RiichiDeclared {
+        seat: Seat,
+        declaration: usize,
+    },
+    RiichiEstablished {
+        seat: Seat,
+        kind: RiichiKind,
+        declaration: usize,
+    },
+    IppatsuEnded {
+        seat: Seat,
+    },
+    FuritenChanged {
+        seat: Seat,
+        furiten: FuritenState,
+    },
+    ChiPonEstablished {
+        seat: Seat,
+        meld_index: usize,
+        meld: Meld,
+        called_discard: DiscardRef,
+    },
+    KanDeclared {
+        seat: Seat,
+        proposal: SeatKan,
+    },
     KanEstablished {
-        seat: Seat, meld_index: usize, meld: Meld,
+        seat: Seat,
+        meld_index: usize,
+        meld: Meld,
         #[serde(deserialize_with = "Option::<DiscardRef>::deserialize")]
         called_discard: Option<DiscardRef>,
     },
-    KitaDeclared { seat: Seat, tile: Tile },
-    KitaEstablished { seat: Seat, tile: Tile },
-    RoundEnded { reason: EndReason, result: EndResult },
+    KitaDeclared {
+        seat: Seat,
+        tile: Tile,
+    },
+    KitaEstablished {
+        seat: Seat,
+        tile: Tile,
+    },
+    RoundEnded {
+        reason: EndReason,
+        result: EndResult,
+    },
     RoundReady {
         #[serde(deserialize_with = "crate::engine::read_round_wind")]
         round_wind: TileType,
@@ -308,65 +453,157 @@ pub enum SeatVisibleChange {
         kyoku: u8,
         honba: u16,
     },
-    GameEnded { result: GameResult },
+    GameEnded {
+        result: GameResult,
+    },
 }
 
 /// Returns an empty batch if a round starts without a hand for the observer.
 /// For batches without a round start, callers must check the observer against the game mode.
 pub fn project_changes(changes: &[GameChange], observer: Seat) -> Vec<SeatVisibleChange> {
     // Reject the entire batch rather than emitting events without its opening hand.
-    if changes.iter().any(|change| matches!(change,
-        GameChange::RoundStarted { initial_hands, .. } if initial_hands.get(observer).is_none()
-    )) {
+    if changes.iter().any(|change| {
+        matches!(change,
+            GameChange::RoundStarted { initial_hands, .. } if initial_hands.get(observer).is_none()
+        )
+    }) {
         return Vec::new();
     }
-    changes.iter().filter_map(|change| project_change(change, observer)).collect()
+    changes
+        .iter()
+        .filter_map(|change| project_change(change, observer))
+        .collect()
 }
 
 pub(crate) fn project_change(change: &GameChange, observer: Seat) -> Option<SeatVisibleChange> {
     use SeatVisibleChange as V;
     Some(match change {
         GameChange::RoundStarted {
-            round_wind, kyoku, honba, points, riichi_sticks, initial_hands, initial_dora_indicator,
+            round_wind,
+            kyoku,
+            honba,
+            points,
+            riichi_sticks,
+            initial_hands,
+            initial_dora_indicator,
         } => V::RoundStarted {
-            round_wind: *round_wind, kyoku: *kyoku, honba: *honba, points: *points, riichi_sticks: *riichi_sticks,
+            round_wind: *round_wind,
+            kyoku: *kyoku,
+            honba: *honba,
+            points: *points,
+            riichi_sticks: *riichi_sticks,
             hand: initial_hands.get(observer)?.clone(),
             concealed_counts: SeatMap::from_fn(initial_hands.mode(), |s| initial_hands[s].len()),
             initial_dora_indicator: *initial_dora_indicator,
         },
-        GameChange::DoraIndicatorRevealed { dora_indicator } => V::DoraIndicatorRevealed { dora_indicator: *dora_indicator },
-        GameChange::TileDrawn { seat, tile, rinshan } => V::TileDrawn {
-            seat: *seat, tile: (*seat == observer).then_some(*tile), rinshan: *rinshan,
+        GameChange::DoraIndicatorRevealed { dora_indicator } => V::DoraIndicatorRevealed {
+            dora_indicator: *dora_indicator,
         },
-        GameChange::TileDiscarded { seat, discard_index, discard } => V::TileDiscarded {
-            seat: *seat, discard_index: *discard_index, discard: discard.to_owned(),
+        GameChange::TileDrawn {
+            seat,
+            tile,
+            rinshan,
+        } => V::TileDrawn {
+            seat: *seat,
+            tile: (*seat == observer).then_some(*tile),
+            rinshan: *rinshan,
         },
-        GameChange::ResponseLocked { window_id, seat, response } => {
-            if *seat != observer { return None }
-            V::ResponseLocked { window_id: *window_id, seat: *seat, response: response.to_owned() }
+        GameChange::TileDiscarded {
+            seat,
+            discard_index,
+            discard,
+        } => V::TileDiscarded {
+            seat: *seat,
+            discard_index: *discard_index,
+            discard: discard.to_owned(),
+        },
+        GameChange::ResponseLocked {
+            window_id,
+            seat,
+            response,
+        } => {
+            if *seat != observer {
+                return None;
+            }
+            V::ResponseLocked {
+                window_id: *window_id,
+                seat: *seat,
+                response: response.to_owned(),
+            }
         }
-        GameChange::RiichiDeclared { seat, declaration } => V::RiichiDeclared { seat: *seat, declaration: *declaration },
-        GameChange::RiichiEstablished { seat, kind, declaration } => V::RiichiEstablished {
-            seat: *seat, kind: *kind, declaration: *declaration,
+        GameChange::RiichiDeclared { seat, declaration } => V::RiichiDeclared {
+            seat: *seat,
+            declaration: *declaration,
+        },
+        GameChange::RiichiEstablished {
+            seat,
+            kind,
+            declaration,
+        } => V::RiichiEstablished {
+            seat: *seat,
+            kind: *kind,
+            declaration: *declaration,
         },
         GameChange::IppatsuEnded { seat } => V::IppatsuEnded { seat: *seat },
         GameChange::FuritenChanged { seat, furiten } => {
-            if *seat != observer { return None }
-            V::FuritenChanged { seat: *seat, furiten: *furiten }
+            if *seat != observer {
+                return None;
+            }
+            V::FuritenChanged {
+                seat: *seat,
+                furiten: *furiten,
+            }
         }
-        GameChange::ChiPonEstablished { seat, meld_index, meld, called_discard } => V::ChiPonEstablished {
-            seat: *seat, meld_index: *meld_index, meld: meld.to_owned(), called_discard: *called_discard,
+        GameChange::ChiPonEstablished {
+            seat,
+            meld_index,
+            meld,
+            called_discard,
+        } => V::ChiPonEstablished {
+            seat: *seat,
+            meld_index: *meld_index,
+            meld: meld.to_owned(),
+            called_discard: *called_discard,
         },
-        GameChange::KanDeclared { seat, proposal } => V::KanDeclared { seat: *seat, proposal: (*proposal).into() },
-        GameChange::KanEstablished { seat, meld_index, meld, called_discard } => V::KanEstablished {
-            seat: *seat, meld_index: *meld_index, meld: meld.to_owned(), called_discard: *called_discard,
+        GameChange::KanDeclared { seat, proposal } => V::KanDeclared {
+            seat: *seat,
+            proposal: (*proposal).into(),
         },
-        GameChange::KitaDeclared { seat, tile } => V::KitaDeclared { seat: *seat, tile: *tile },
-        GameChange::KitaEstablished { seat, tile } => V::KitaEstablished { seat: *seat, tile: *tile },
-        GameChange::RoundEnded { reason, result } => V::RoundEnded { reason: reason.clone(), result: result.clone() },
-        GameChange::RoundReady { round_wind, kyoku, honba } =>
-            V::RoundReady { round_wind: *round_wind, kyoku: *kyoku, honba: *honba },
-        GameChange::GameEnded { result } => V::GameEnded { result: result.clone() },
+        GameChange::KanEstablished {
+            seat,
+            meld_index,
+            meld,
+            called_discard,
+        } => V::KanEstablished {
+            seat: *seat,
+            meld_index: *meld_index,
+            meld: meld.to_owned(),
+            called_discard: *called_discard,
+        },
+        GameChange::KitaDeclared { seat, tile } => V::KitaDeclared {
+            seat: *seat,
+            tile: *tile,
+        },
+        GameChange::KitaEstablished { seat, tile } => V::KitaEstablished {
+            seat: *seat,
+            tile: *tile,
+        },
+        GameChange::RoundEnded { reason, result } => V::RoundEnded {
+            reason: reason.clone(),
+            result: result.clone(),
+        },
+        GameChange::RoundReady {
+            round_wind,
+            kyoku,
+            honba,
+        } => V::RoundReady {
+            round_wind: *round_wind,
+            kyoku: *kyoku,
+            honba: *honba,
+        },
+        GameChange::GameEnded { result } => V::GameEnded {
+            result: result.clone(),
+        },
     })
 }
 
@@ -382,14 +619,19 @@ impl EngineLog {
     pub fn seat_history(&self, observer: Seat) -> Result<Vec<SeatHistoryUpdate>, LogError> {
         self.validate()?;
         if !self.config.mode.contains_seat(observer) {
-            return Err(LogError::invalid(None, "observer seat is not active in this game mode"));
+            return Err(LogError::invalid(
+                None,
+                "observer seat is not active in this game mode",
+            ));
         }
         let mut updates = Vec::new();
         let mut cursor = SeatCursor::default();
         self.walk(|batch| {
             let changes = project_changes(batch.changes, observer);
             if !changes.is_empty() {
-                cursor = cursor.next().ok_or_else(|| LogError::invalid(None, "seat cursor exhausted"))?;
+                cursor = cursor
+                    .next()
+                    .ok_or_else(|| LogError::invalid(None, "seat cursor exhausted"))?;
                 updates.push(SeatHistoryUpdate { cursor, changes });
             }
             Ok(())
@@ -402,10 +644,13 @@ impl EngineLog {
         let replay = self.verify_replay()?;
         let mut observation = project_state(replay.engine.state(), observer)?;
         observation.last_settlement = self.events.iter().rev().find_map(|event| {
-            let LogEntry::MessageProcessed { changes, .. } = event else { return None };
+            let LogEntry::MessageProcessed { changes, .. } = event else {
+                return None;
+            };
             changes.iter().rev().find_map(|c| match c {
                 GameChange::RoundEnded { reason, result } => Some(SeatRoundEnd {
-                    reason: reason.clone(), result: result.clone(),
+                    reason: reason.clone(),
+                    result: result.clone(),
                 }),
                 _ => None,
             })
@@ -431,11 +676,17 @@ mod tests {
         let choice = pon(&engine);
         let step = answer(&mut record, &mut engine, Seat::SOUTH, choice.to_owned());
         assert_eq!(step.status, SubmitStatus::Locked);
-        assert_eq!(project_state(engine.state(), Seat::WEST).unwrap(), west_before);
+        assert_eq!(
+            project_state(engine.state(), Seat::WEST).unwrap(),
+            west_before
+        );
         assert_eq!(record.seat_history(Seat::WEST).unwrap(), west_history);
         let south_after = record.seat_history(Seat::SOUTH).unwrap();
         assert_eq!(south_after.len(), south_before.len() + 1);
-        assert_eq!(south_after.last().unwrap().cursor.raw(), south_after.len() as u64);
+        assert_eq!(
+            south_after.last().unwrap().cursor.raw(),
+            south_after.len() as u64
+        );
         let mut south = EventTracker::for_seat(rules(), Seat::SOUTH).unwrap();
         let mut west = EventTracker::for_seat(rules(), Seat::WEST).unwrap();
         for change in south_after.iter().flat_map(|update| &update.changes) {
@@ -444,18 +695,34 @@ mod tests {
         for change in west_history.iter().flat_map(|update| &update.changes) {
             west.apply_visible_change(change).unwrap();
         }
-        assert_eq!(south.response_status(Seat::SOUTH), TrackedResponse::Locked {
-            window_id: id(&engine), response: choice.clone(),
-        });
-        assert!(south.legal_responses(Seat::SOUTH).unwrap().contains(&choice));
+        assert_eq!(
+            south.response_status(Seat::SOUTH),
+            TrackedResponse::Locked {
+                window_id: id(&engine),
+                response: choice.clone(),
+            }
+        );
+        assert!(south
+            .legal_responses(Seat::SOUTH)
+            .unwrap()
+            .contains(&choice));
         assert_eq!(west.response_status(Seat::SOUTH), TrackedResponse::Unknown);
         let snap = record.seat_observation(Seat::SOUTH).unwrap();
-        let SeatStage::Playing(round) = snap.stage else { unreachable!() };
-        assert!(matches!(round.decision, Some(SeatDecision::Locked { response, .. }) if response == choice));
+        let SeatStage::Playing(round) = snap.stage else {
+            unreachable!()
+        };
+        assert!(
+            matches!(round.decision, Some(SeatDecision::Locked { response, .. }) if response == choice)
+        );
 
         let value = serde_json::to_value(&west_before).unwrap();
         let json = value.to_string();
-        for field in ["\"message_id\":", "\"pending\":", "\"slots\":", "\"initial_hands\":"] {
+        for field in [
+            "\"message_id\":",
+            "\"pending\":",
+            "\"slots\":",
+            "\"initial_hands\":",
+        ] {
             assert!(!json.contains(field), "{field}");
         }
         // config.play.riichi.wall 是规则字段；牌局阶段本身绝不泄露牌山实体。
@@ -482,7 +749,10 @@ mod tests {
         }
         let change = GameChange::FuritenChanged {
             seat: Seat::SOUTH,
-            furiten: FuritenState { temporary: true, ..Default::default() },
+            furiten: FuritenState {
+                temporary: true,
+                ..Default::default()
+            },
         };
         assert!(project_changes(std::slice::from_ref(&change), Seat::WEST).is_empty());
         assert_eq!(project_changes(&[change], Seat::SOUTH).len(), 1);
@@ -503,27 +773,44 @@ mod tests {
             drawn,
         );
         let wid = id(&engine);
-        send(&mut record, &mut engine, GameMessage::Wall { window_id: wid, wall });
+        send(
+            &mut record,
+            &mut engine,
+            GameMessage::Wall {
+                window_id: wid,
+                wall,
+            },
+        );
         let wid = id(&engine);
-        send(&mut record, &mut engine, GameMessage::Choose {
-            window_id: wid,
-            seat: Seat::EAST,
-            choice: Choice::Action(Action::Kita(north0)),
-        });
+        send(
+            &mut record,
+            &mut engine,
+            GameMessage::Choose {
+                window_id: wid,
+                seat: Seat::EAST,
+                choice: Choice::Action(Action::Kita(north0)),
+            },
+        );
 
         // 抢拔北窗口（南家听北无役不能荣和？等一下：南家纯手牌 234p567p234s567s4z 没有立直且北为客风，若无役则直接成立拔北！）
         // 核对投影：北家在三麻中非法，东/南/西均可投影且东家公开区已有拔北。
         assert!(project_state(engine.state(), Seat::NORTH).is_err());
-        let opening = record.events.iter().find_map(|event| match event {
-            LogEntry::MessageProcessed { changes, .. } => Some(changes),
-            _ => None,
-        }).unwrap();
+        let opening = record
+            .events
+            .iter()
+            .find_map(|event| match event {
+                LogEntry::MessageProcessed { changes, .. } => Some(changes),
+                _ => None,
+            })
+            .unwrap();
         assert!(!project_changes(opening, Seat::EAST).is_empty());
         assert!(project_changes(opening, Seat::NORTH).is_empty());
         assert!(record.seat_history(Seat::NORTH).is_err());
         assert!(record.seat_observation(Seat::NORTH).is_err());
         let south_obs = record.seat_observation(Seat::SOUTH).unwrap();
-        let SeatStage::Playing(round) = south_obs.stage else { unreachable!() };
+        let SeatStage::Playing(round) = south_obs.stage else {
+            unreachable!()
+        };
         assert_eq!(round.players.len(), 3);
         assert_eq!(round.players[Seat::EAST].kita.as_slice(), &[north0]);
         assert!(round.drawn_tile.is_none());
@@ -540,7 +827,10 @@ mod tests {
                 ("kyoku", serde_json::json!(5)),
             ] {
                 let mut wire = original.clone();
-                let fields = match tag { Some(tag) => &mut wire[tag], None => &mut wire };
+                let fields = match tag {
+                    Some(tag) => &mut wire[tag],
+                    None => &mut wire,
+                };
                 fields[key] = invalid;
                 assert!(serde_json::from_value::<T>(wire).is_err());
             }
@@ -548,13 +838,29 @@ mod tests {
         let (record, engine) = opened(rules());
         let index = crate::engine_log::RoundIndex::build(&record).unwrap();
         check(index.get(0).unwrap(), None);
-        let SeatStage::Playing(round) = project_state(engine.state(), Seat::EAST).unwrap().stage else { unreachable!() };
+        let SeatStage::Playing(round) = project_state(engine.state(), Seat::EAST).unwrap().stage
+        else {
+            unreachable!()
+        };
         check(round.as_ref(), None);
-        check(&SeatStage::AwaitWall { round_wind: TileType::EAST, kyoku: 1, honba: 0 }, Some("await_wall"));
+        check(
+            &SeatStage::AwaitWall {
+                round_wind: TileType::EAST,
+                kyoku: 1,
+                honba: 0,
+            },
+            Some("await_wall"),
+        );
         let updates = record.seat_history(Seat::EAST).unwrap();
         check(&updates[0].changes[0], Some("round_started"));
-        check(&SeatVisibleChange::RoundReady { round_wind: TileType::SOUTH, kyoku: 4, honba: 0 },
-            Some("round_ready"));
+        check(
+            &SeatVisibleChange::RoundReady {
+                round_wind: TileType::SOUTH,
+                kyoku: 4,
+                honba: 0,
+            },
+            Some("round_ready"),
+        );
     }
 
     #[test]
@@ -562,7 +868,10 @@ mod tests {
         let record = complete(false, false, true);
         let snapshot = record.seat_observation(Seat::NORTH).unwrap();
         assert!(matches!(snapshot.stage, SeatStage::Finished(_)));
-        assert!(matches!(snapshot.last_settlement.unwrap().reason, EndReason::Ron { .. }));
+        assert!(matches!(
+            snapshot.last_settlement.unwrap().reason,
+            EndReason::Ron { .. }
+        ));
         let updates = record.seat_history(Seat::NORTH).unwrap();
         for (i, u) in updates.iter().enumerate() {
             assert_eq!(u.cursor.raw(), i as u64 + 1);

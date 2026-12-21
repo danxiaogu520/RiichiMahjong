@@ -5,7 +5,8 @@ pub(super) fn conflict(detail: &str) -> StoreError {
 }
 
 pub(super) async fn read<W: LogWriter>(
-    writer: &W, attempts: usize,
+    writer: &W,
+    attempts: usize,
 ) -> Result<CommittedLog, StoreError> {
     for attempt in 1..=attempts {
         match writer.read_committed().await {
@@ -25,7 +26,9 @@ pub(super) enum Tail {
 }
 
 pub(super) fn inspect_append(
-    actual: &CommittedLog, expected: StorePosition, bytes: &[u8],
+    actual: &CommittedLog,
+    expected: StorePosition,
+    bytes: &[u8],
 ) -> Result<Tail, StoreError> {
     if actual.position == expected {
         return Ok(Tail::Missing);
@@ -35,7 +38,9 @@ pub(super) fn inspect_append(
     {
         return Ok(Tail::Present);
     }
-    Err(conflict("unexpected revision, length, or bytes at append position"))
+    Err(conflict(
+        "unexpected revision, length, or bytes at append position",
+    ))
 }
 
 pub(super) struct Journal<W> {
@@ -62,9 +67,13 @@ impl<W: LogWriter> Journal<W> {
                         return Ok(());
                     }
                     if matches!(error, StoreError::PositionMismatch { .. }) {
-                        return Err(conflict("compare-and-append reported a mismatch at the unchanged position"));
+                        return Err(conflict(
+                            "compare-and-append reported a mismatch at the unchanged position",
+                        ));
                     }
-                    if attempt == self.attempts { return Err(error); }
+                    if attempt == self.attempts {
+                        return Err(error);
+                    }
                     tokio::task::yield_now().await;
                 }
                 Err(error) => return Err(error),
@@ -76,10 +85,15 @@ impl<W: LogWriter> Journal<W> {
     /// Runs only after acquiring a new writer generation and verifying a recoverable prefix;
     /// succeeds idempotently even if a prior truncation receipt was lost.
     pub async fn repair_tail(
-        &mut self, original: &CommittedLog, valid_bytes: usize,
+        &mut self,
+        original: &CommittedLog,
+        valid_bytes: usize,
     ) -> Result<(), StoreError> {
         let expected = original.position;
-        let prefix = original.bytes.get(..valid_bytes).ok_or_else(|| conflict("invalid recovery boundary"))?;
+        let prefix = original
+            .bytes
+            .get(..valid_bytes)
+            .ok_or_else(|| conflict("invalid recovery boundary"))?;
         if valid_bytes < expected.byte_len() {
             let next = expected.at_new_length(valid_bytes)?;
             for attempt in 1..=self.attempts {
@@ -89,17 +103,23 @@ impl<W: LogWriter> Journal<W> {
                         break;
                     }
                     Ok(_) => return Err(conflict("truncate returned an invalid position")),
-                    Err(error @ (StoreError::Unavailable(_) | StoreError::PositionMismatch { .. })) => {
+                    Err(
+                        error @ (StoreError::Unavailable(_) | StoreError::PositionMismatch { .. }),
+                    ) => {
                         let actual = read(&self.writer, self.attempts).await?;
                         if actual.position == next && actual.bytes == prefix {
                             self.position = next;
                             break;
                         }
-                        if &actual != original { return Err(conflict("record changed during tail repair")); }
+                        if &actual != original {
+                            return Err(conflict("record changed during tail repair"));
+                        }
                         if matches!(error, StoreError::PositionMismatch { .. }) {
                             return Err(conflict("compare-and-truncate reported a mismatch at the unchanged position"));
                         }
-                        if attempt == self.attempts { return Err(error); }
+                        if attempt == self.attempts {
+                            return Err(error);
+                        }
                         tokio::task::yield_now().await;
                     }
                     Err(error) => return Err(error),
@@ -107,7 +127,9 @@ impl<W: LogWriter> Journal<W> {
             }
         }
         // 完整 JSON 对象可以在缺少最后一个 LF 时恢复。先补充分隔符再接下一行。
-        if !prefix.ends_with(b"\n") { self.append(b"\n").await?; }
+        if !prefix.ends_with(b"\n") {
+            self.append(b"\n").await?;
+        }
         Ok(())
     }
 }

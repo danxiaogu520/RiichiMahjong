@@ -10,9 +10,9 @@ use std::num::NonZeroU32;
 use crate::algorithm::{agari_info, AgariInfo, AgariMethod, HanResult, Yakuman};
 use crate::core::{GameMode, Hand, Meld, Melds, Seat, SeatMap, Suit, Tile, TileType};
 use crate::rules::{
-    DealerRepeat, DealerStop, FinalRiichiSticks, GameConfig, GameLength, HonbaRules,
-    MultiRonHonba, MultiRonRiichiSticks, PaoPriorSets, PaoRonPayment, PaoRules, PaoScope,
-    PlacementBonus, RankTies, RiichiStickSplit, RonHonba, TieRemainder, Tobi, TsumoHonba,
+    DealerRepeat, DealerStop, FinalRiichiSticks, GameConfig, GameLength, HonbaRules, MultiRonHonba,
+    MultiRonRiichiSticks, PaoPriorSets, PaoRonPayment, PaoRules, PaoScope, PlacementBonus,
+    RankTies, RiichiStickSplit, RonHonba, TieRemainder, Tobi, TsumoHonba,
 };
 
 use super::state::*;
@@ -22,12 +22,21 @@ pub(super) fn exhaustive_reason(view: &RoundView<'_>) -> EndReason {
     let mode = view.mode();
     let tenpai = SeatMap::from_fn(mode, |seat| {
         let player = &view.players[seat];
-        is_tenpai(mode, &player.hand, &player.melds, &player.kita, view.config.play.tenpai_tiles)
+        is_tenpai(
+            mode,
+            &player.hand,
+            &player.melds,
+            &player.kita,
+            view.config.play.tenpai_tiles,
+        )
     });
     let nagashi_mangan = SeatMap::from_fn(mode, |seat| {
         view.config.settlement.nagashi_mangan && is_nagashi(&view.players[seat].discards)
     });
-    EndReason::ExhaustiveDraw { tenpai, nagashi_mangan }
+    EndReason::ExhaustiveDraw {
+        tenpai,
+        nagashi_mangan,
+    }
 }
 
 pub(super) fn is_nagashi(discards: &crate::core::Discards) -> bool {
@@ -97,7 +106,10 @@ pub(super) fn liabilities(
     }
     if rules.minkan_rinshan && method == AgariMethod::Rinshan {
         if let Some(seat) = rinshan_pao {
-            result.push(PaoLiability { seat, reason: PaoReason::MinkanRinshan });
+            result.push(PaoLiability {
+                seat,
+                reason: PaoReason::MinkanRinshan,
+            });
         }
     }
     result
@@ -128,10 +140,27 @@ pub(super) fn agari_details(
         if context.ura_indicators.len() > ura_indicators.len() {
             ura_indicators = context.ura_indicators;
         }
-        let pao = liabilities(&player.melds, player.suukantsu_pao, &info, method, rinshan_pao, &view.config.settlement.pao);
-        winners.push(WinnerDetails { seat, method, info, pao });
+        let pao = liabilities(
+            &player.melds,
+            player.suukantsu_pao,
+            &info,
+            method,
+            rinshan_pao,
+            &view.config.settlement.pao,
+        );
+        winners.push(WinnerDetails {
+            seat,
+            method,
+            info,
+            pao,
+        });
     }
-    AgariDetails { winning_tile, source, winners, ura_indicators }
+    AgariDetails {
+        winning_tile,
+        source,
+        winners,
+        ura_indicators,
+    }
 }
 
 struct Ledger {
@@ -165,7 +194,9 @@ impl Ledger {
 
     #[cfg(feature = "record")]
     fn balances_fit(&self) -> bool {
-        self.points.values().all(|&points| i32::try_from(points).is_ok())
+        self.points
+            .values()
+            .all(|&points| i32::try_from(points).is_ok())
     }
 
     fn pay(&mut self, from: Seat, to: Seat, amount: u64, reason: TransferReason) {
@@ -194,8 +225,10 @@ impl Ledger {
         if points == 0 {
             return;
         }
-        self.riichi_stick_points =
-            self.riichi_stick_points.checked_sub(points).expect("funded riichi stick award");
+        self.riichi_stick_points = self
+            .riichi_stick_points
+            .checked_sub(points)
+            .expect("funded riichi stick award");
         self.points[to] += i64::from(points);
         self.transfers.push(PointTransfer {
             from: PointAccount::RiichiSticks,
@@ -215,7 +248,11 @@ fn tsumo_shares(mode: GameMode, base: u32, dealer: Seat, winner: Seat) -> SeatMa
         if payer == winner {
             0
         } else {
-            let multiplier = if winner == dealer || payer == dealer { 2 } else { 1 };
+            let multiplier = if winner == dealer || payer == dealer {
+                2
+            } else {
+                1
+            };
             ceil_hundred(u64::from(base) * multiplier)
         }
     })
@@ -226,15 +263,21 @@ fn ron_points(base: u32, dealer: Seat, winner: Seat) -> u64 {
 }
 
 fn triggering_base(info: &AgariInfo, reason: PaoReason) -> u32 {
-    let HanResult::Yakuman { items } = &info.han else { return 0 };
-    items.iter().filter(|item| {
-        matches!(
-            (reason, item.yakuman),
-            (PaoReason::Daisangen, Yakuman::Daisangen)
-                | (PaoReason::Daisuushii, Yakuman::Daisuushii)
-                | (PaoReason::Suukantsu, Yakuman::Suukantsu)
-        )
-    }).map(|item| 8000 * u32::from(item.multiplier)).sum()
+    let HanResult::Yakuman { items } = &info.han else {
+        return 0;
+    };
+    items
+        .iter()
+        .filter(|item| {
+            matches!(
+                (reason, item.yakuman),
+                (PaoReason::Daisangen, Yakuman::Daisangen)
+                    | (PaoReason::Daisuushii, Yakuman::Daisuushii)
+                    | (PaoReason::Suukantsu, Yakuman::Suukantsu)
+            )
+        })
+        .map(|item| 8000 * u32::from(item.multiplier))
+        .sum()
 }
 
 #[derive(Clone, Copy)]
@@ -265,7 +308,9 @@ fn liability_parts(mode: GameMode, winner: &WinnerDetails, scope: PaoScope) -> L
         let part = triggering_base(&winner.info, liability.reason);
         if part > 0 {
             first_yakuman_payer.get_or_insert(liability.seat);
-            ordinary = ordinary.checked_sub(part).expect("distinct liability components");
+            ordinary = ordinary
+                .checked_sub(part)
+                .expect("distinct liability components");
             covered[liability.seat] += part;
         }
     }
@@ -336,7 +381,11 @@ fn honba_shares(
 ) -> SeatMap<u64> {
     let mut shares = SeatMap::filled(mode, 0);
     let composite = matches!(&winner.info.han, HanResult::Yakuman { items } if items.len() > 1);
-    let table = if composite { rules.honba.composite } else { rules.honba.single };
+    let table = if composite {
+        rules.honba.composite
+    } else {
+        rules.honba.single
+    };
     let count = u64::from(count);
     let per_share = u64::from(honba.tsumo_per_payer) * count;
 
@@ -369,7 +418,11 @@ pub(super) struct SettlementTable<'a> {
     pub riichi: SeatMap<bool>,
 }
 
-fn winning_riichi_sticks(ledger: &mut Ledger, winners: &[WinnerDetails], table: &SettlementTable<'_>) {
+fn winning_riichi_sticks(
+    ledger: &mut Ledger,
+    winners: &[WinnerDetails],
+    table: &SettlementTable<'_>,
+) {
     let total = ledger.riichi_stick_points;
     if total == 0 {
         return;
@@ -396,7 +449,9 @@ fn winning_riichi_sticks(ledger: &mut Ledger, winners: &[WinnerDetails], table: 
             for winner in winners {
                 if table.riichi[winner.seat] {
                     awards[winner.seat] = 1000;
-                    remainder = remainder.checked_sub(1000).expect("established riichi deposit");
+                    remainder = remainder
+                        .checked_sub(1000)
+                        .expect("established riichi deposit");
                 }
             }
             awards[nearest] += remainder;
@@ -418,7 +473,14 @@ fn pay_agari(
     let honba = table.honba;
     for (index, winner) in details.winners.iter().enumerate() {
         let parts = liability_parts(mode, winner, rules.pao.scope);
-        let shares = agari_shares(mode, winner.seat, table.dealer, source, &parts, rules.pao.ron_payment);
+        let shares = agari_shares(
+            mode,
+            winner.seat,
+            table.dealer,
+            source,
+            &parts,
+            rules.pao.ron_payment,
+        );
         ledger.collect_shares(winner.seat, shares, TransferReason::Agari);
         if honba > 0 && (index == 0 || rules.multi_ron_honba == MultiRonHonba::EachWinner) {
             if let Some(honba_rules) = rules.honba {
@@ -485,7 +547,9 @@ fn pay_exhaustive(
 
 fn order_by_points(points: &SeatMap<i32>) -> SeatMap<Seat> {
     let mut order = SeatMap::from_fn(points.mode(), |seat| seat);
-    order.as_mut_slice().sort_by_key(|&seat| (Reverse(points[seat]), seat.index()));
+    order
+        .as_mut_slice()
+        .sort_by_key(|&seat| (Reverse(points[seat]), seat.index()));
     order
 }
 
@@ -534,7 +598,15 @@ fn next_round(
                 DealerRepeat::IfTenpai => ready,
                 DealerRepeat::Always => true,
             };
-            (repeat, if ready { end.last_dealer.on_tenpai } else { DealerStop::Disabled }, true)
+            (
+                repeat,
+                if ready {
+                    end.last_dealer.on_tenpai
+                } else {
+                    DealerStop::Disabled
+                },
+                true,
+            )
         }
         EndReason::AbortiveDraw(_) => (end.repeat_on_abortive_draw, DealerStop::Disabled, true),
     };
@@ -564,7 +636,9 @@ fn next_round(
     // 仅在确实要建立下一局时增加本场。
     let next_honba = || {
         if config.settlement.honba.is_some() && (repeat || draw) {
-            honba.checked_add(1).expect("honba exceeds RoundState range")
+            honba
+                .checked_add(1)
+                .expect("honba exceeds RoundState range")
         } else {
             0
         }
@@ -634,9 +708,17 @@ fn final_riichi_sticks(ledger: &mut Ledger, first: &[Seat], rule: FinalRiichiSti
 fn placement_row<'a>(placement: &'a PlacementBonus, final_points: &SeatMap<i32>) -> &'a [i32] {
     match placement {
         PlacementBonus::Fixed(row) => row.as_slice(),
-        PlacementBonus::ByFloatingCount { threshold, by_count } => {
-            let floating = final_points.values().filter(|&&points| points >= *threshold).count();
-            by_count.row(floating).expect("floating count within table bounds")
+        PlacementBonus::ByFloatingCount {
+            threshold,
+            by_count,
+        } => {
+            let floating = final_points
+                .values()
+                .filter(|&&points| points >= *threshold)
+                .count();
+            by_count
+                .row(floating)
+                .expect("floating count within table bounds")
         }
     }
 }
@@ -647,20 +729,34 @@ fn finish_game(ledger: &mut Ledger, config: &GameConfig) -> GameResult {
     let order = order_by_points(&before);
     let order_slice = order.as_slice();
     let top = before[order_slice[0]];
-    let first_count = order_slice.iter().take_while(|&&seat| before[seat] == top).count();
+    let first_count = order_slice
+        .iter()
+        .take_while(|&&seat| before[seat] == top)
+        .count();
 
-    let rounding_remainder =
-        final_riichi_sticks(ledger, &order_slice[..first_count], config.end.final_riichi_sticks);
+    let rounding_remainder = final_riichi_sticks(
+        ledger,
+        &order_slice[..first_count],
+        config.end.final_riichi_sticks,
+    );
     let points = ledger.balances();
     let row = placement_row(&config.ranking.placement, &points);
     let zero = exact(0, 1);
-    let mut rankings = SeatMap::filled(mode, SeatRanking { place: 0, placement_bonus: zero, score: zero });
+    let mut rankings = SeatMap::filled(
+        mode,
+        SeatRanking {
+            place: 0,
+            placement_bonus: zero,
+            score: zero,
+        },
+    );
 
     let mut start = 0;
     while start < order_slice.len() {
         let mut end = start + 1;
         if matches!(config.ranking.ties, RankTies::Share(_)) {
-            while end < order_slice.len() && before[order_slice[end]] == before[order_slice[start]] {
+            while end < order_slice.len() && before[order_slice[end]] == before[order_slice[start]]
+            {
                 end += 1;
             }
         }
@@ -747,8 +843,12 @@ pub(super) fn settle(
     reason: &EndReason,
     mut agari: Option<AgariDetails>,
 ) -> EndResult {
-    let GameStage::InRound(round) = &state.stage else { unreachable!("round settlement") };
-    let view = state.round_view().expect("settlement requires an active table");
+    let GameStage::InRound(round) = &state.stage else {
+        unreachable!("round settlement")
+    };
+    let view = state
+        .round_view()
+        .expect("settlement requires an active table");
     let mode = state.config.mode;
     let revealed_hands = revealed_hands(&view, reason);
     let mut ledger = Ledger::new(state.points, state.riichi_sticks);
@@ -783,11 +883,22 @@ fn settle_payments(
         EndReason::Tsumo { .. } => pay_agari(ledger, agari.expect("tsumo details"), None, table),
         EndReason::Ron { source_seat, .. } => {
             let details = agari.expect("ron details");
-            details.winners.sort_by_key(|w| w.seat.distance_from_in(*source_seat, table.config.mode));
+            details
+                .winners
+                .sort_by_key(|w| w.seat.distance_from_in(*source_seat, table.config.mode));
             pay_agari(ledger, details, Some(*source_seat), table);
         }
-        EndReason::ExhaustiveDraw { tenpai, nagashi_mangan } => {
-            pay_exhaustive(ledger, table.dealer, tenpai, nagashi_mangan, table.config.settlement.noten_pool);
+        EndReason::ExhaustiveDraw {
+            tenpai,
+            nagashi_mangan,
+        } => {
+            pay_exhaustive(
+                ledger,
+                table.dealer,
+                tenpai,
+                nagashi_mangan,
+                table.config.settlement.noten_pool,
+            );
         }
         EndReason::AbortiveDraw(_) => {}
     }
@@ -800,7 +911,11 @@ fn round_continuation(
     reason: &EndReason,
 ) -> RoundContinuation {
     match next_round(config, position, reason, &ledger.balances()) {
-        Some((round_wind, kyoku, honba)) => RoundContinuation::NextRound { round_wind, kyoku, honba },
+        Some((round_wind, kyoku, honba)) => RoundContinuation::NextRound {
+            round_wind,
+            kyoku,
+            honba,
+        },
         None => RoundContinuation::Finished(Box::new(finish_game(ledger, config))),
     }
 }
@@ -824,7 +939,8 @@ pub(super) fn recalculate(
     reason: &EndReason,
     mut agari: Option<AgariDetails>,
 ) -> Option<RecalculatedSettlement> {
-    if position.1 == 0 || usize::from(position.1) > table.config.mode.player_count()
+    if position.1 == 0
+        || usize::from(position.1) > table.config.mode.player_count()
         || position.2 == u16::MAX
         || table.config.mode.seats()[usize::from(position.1 - 1)] != table.dealer
         || table.config.settlement.honba.is_some_and(|honba| {
@@ -833,9 +949,13 @@ pub(super) fn recalculate(
             );
             largest_payment * u64::from(table.honba) > u64::from(u32::MAX)
         })
-        || (table.config.settlement.multi_ron_riichi_sticks == MultiRonRiichiSticks::RefundThenNearest
-            && agari.as_ref().is_some_and(|a| a.winners.len() > 1
-                && a.winners.iter().filter(|w| table.riichi[w.seat]).count() > usize::from(riichi_sticks.sticks())))
+        || (table.config.settlement.multi_ron_riichi_sticks
+            == MultiRonRiichiSticks::RefundThenNearest
+            && agari.as_ref().is_some_and(|a| {
+                a.winners.len() > 1
+                    && a.winners.iter().filter(|w| table.riichi[w.seat]).count()
+                        > usize::from(riichi_sticks.sticks())
+            }))
     {
         return None;
     }
@@ -847,10 +967,17 @@ pub(super) fn recalculate(
     }
     let before_final_award = ledger.balances();
     let continuation = match next_round(table.config, position, reason, &before_final_award) {
-        Some((round_wind, kyoku, honba)) => RoundContinuation::NextRound { round_wind, kyoku, honba },
+        Some((round_wind, kyoku, honba)) => RoundContinuation::NextRound {
+            round_wind,
+            kyoku,
+            honba,
+        },
         None => {
             if table.config.end.final_riichi_sticks != FinalRiichiSticks::LeaveOnTable
-                && ledger.points.values().any(|&p| p + i64::from(ledger.riichi_stick_points) > i64::from(i32::MAX))
+                && ledger
+                    .points
+                    .values()
+                    .any(|&p| p + i64::from(ledger.riichi_stick_points) > i64::from(i32::MAX))
             {
                 return None;
             }
@@ -884,12 +1011,16 @@ mod tests {
     const NORTH: Seat = Seat::NORTH;
 
     fn round(state: &GameState) -> &RoundState {
-        let GameStage::InRound(round) = &state.stage else { unreachable!() };
+        let GameStage::InRound(round) = &state.stage else {
+            unreachable!()
+        };
         round
     }
 
     fn position(state: &mut GameState, wind: TileType, kyoku: u8, honba: u16) {
-        let GameStage::InRound(round) = &mut state.stage else { unreachable!() };
+        let GameStage::InRound(round) = &mut state.stage else {
+            unreachable!()
+        };
         round.round_wind = wind;
         round.kyoku = kyoku;
         round.honba = honba;
@@ -938,23 +1069,39 @@ mod tests {
             },
             scoring_tile: None,
             han: HanResult::Regular {
-                yaku: vec![YakuItem { yaku: Yaku::Pinfu, han: 1 }],
+                yaku: vec![YakuItem {
+                    yaku: Yaku::Pinfu,
+                    han: 1,
+                }],
                 dora: DoraHan::default(),
             },
-            fu: FuResult::Calculated { items: vec![], raw: 30, rounded: 30 },
+            fu: FuResult::Calculated {
+                items: vec![],
+                raw: 30,
+                rounded: 30,
+            },
             base_points: 240,
         }
     }
 
     fn mangan_info() -> AgariInfo {
-        AgariInfo { base_points: 2000, ..ordinary_info() }
+        AgariInfo {
+            base_points: 2000,
+            ..ordinary_info()
+        }
     }
 
     fn natural(items: &[(Yakuman, u8)]) -> AgariInfo {
         AgariInfo {
             base_points: items.iter().map(|&(_, n)| 8000 * u32::from(n)).sum(),
             han: HanResult::Yakuman {
-                items: items.iter().map(|&(yakuman, multiplier)| YakumanItem { yakuman, multiplier }).collect(),
+                items: items
+                    .iter()
+                    .map(|&(yakuman, multiplier)| YakumanItem {
+                        yakuman,
+                        multiplier,
+                    })
+                    .collect(),
             },
             fu: FuResult::NotApplicable,
             ..ordinary_info()
@@ -962,7 +1109,12 @@ mod tests {
     }
 
     fn winner(seat: Seat, info: AgariInfo, pao: Vec<PaoLiability>) -> WinnerDetails {
-        WinnerDetails { seat, method: AgariMethod::Ron, info, pao }
+        WinnerDetails {
+            seat,
+            method: AgariMethod::Ron,
+            info,
+            pao,
+        }
     }
 
     fn liable(seat: Seat, reason: PaoReason) -> PaoLiability {
@@ -971,12 +1123,22 @@ mod tests {
 
     fn ron(state: &GameState, source: Seat, winners: Vec<WinnerDetails>) -> EndResult {
         let seats = winners.iter().map(|w| w.seat).collect();
-        settle(state, &EndReason::Ron { winners: seats, source_seat: source }, Some(AgariDetails {
-            winning_tile: tile(TileType::SOU_8, 2),
-            source: AgariSource::Discard(super::super::DiscardRef { seat: source, discard_index: 0 }),
-            winners,
-            ura_indicators: vec![],
-        }))
+        settle(
+            state,
+            &EndReason::Ron {
+                winners: seats,
+                source_seat: source,
+            },
+            Some(AgariDetails {
+                winning_tile: tile(TileType::SOU_8, 2),
+                source: AgariSource::Discard(super::super::DiscardRef {
+                    seat: source,
+                    discard_index: 0,
+                }),
+                winners,
+                ura_indicators: vec![],
+            }),
+        )
     }
 
     fn tsumo(state: &GameState, mut w: WinnerDetails) -> EndResult {
@@ -986,28 +1148,43 @@ mod tests {
             AgariMethod::Tsumo
         };
         let seat = w.seat;
-        settle(state, &EndReason::Tsumo { winner: seat }, Some(AgariDetails {
-            winning_tile: tile(TileType::SOU_8, 2),
-            source: AgariSource::Draw { seat },
-            winners: vec![w],
-            ura_indicators: vec![],
-        }))
+        settle(
+            state,
+            &EndReason::Tsumo { winner: seat },
+            Some(AgariDetails {
+                winning_tile: tile(TileType::SOU_8, 2),
+                source: AgariSource::Draw { seat },
+                winners: vec![w],
+                ura_indicators: vec![],
+            }),
+        )
     }
 
     fn sum_from(result: &EndResult, reason: TransferReason, from: Seat) -> u32 {
-        result.transfers.iter().filter(|t| t.reason == reason && t.from == PointAccount::Seat(from))
-            .map(|t| t.points).sum()
+        result
+            .transfers
+            .iter()
+            .filter(|t| t.reason == reason && t.from == PointAccount::Seat(from))
+            .map(|t| t.points)
+            .sum()
     }
 
     fn shares(result: &EndResult, reason: TransferReason) -> SeatMap<u32> {
-        SeatMap::from_fn(result.points_after.mode(), |seat| sum_from(result, reason, seat))
+        SeatMap::from_fn(result.points_after.mode(), |seat| {
+            sum_from(result, reason, seat)
+        })
     }
 
     fn awards(result: &EndResult) -> SeatMap<u32> {
         SeatMap::from_fn(result.points_after.mode(), |seat| {
-            result.transfers.iter().filter(|t| {
-                t.from == PointAccount::RiichiSticks && t.to == PointAccount::Seat(seat)
-            }).map(|t| t.points).sum()
+            result
+                .transfers
+                .iter()
+                .filter(|t| {
+                    t.from == PointAccount::RiichiSticks && t.to == PointAccount::Seat(seat)
+                })
+                .map(|t| t.points)
+                .sum()
         })
     }
 
@@ -1023,8 +1200,10 @@ mod tests {
             }
             _ => 0,
         };
-        assert_eq!(total(state.points, state.riichi_sticks),
-            total(result.points_after, result.riichi_sticks_after) + i64::from(remainder));
+        assert_eq!(
+            total(state.points, state.riichi_sticks),
+            total(result.points_after, result.riichi_sticks_after) + i64::from(remainder)
+        );
 
         let mut points = state.points.map(i64::from);
         let mut pot = i64::from(state.riichi_sticks.points());
@@ -1041,7 +1220,10 @@ mod tests {
             }
         }
         assert_eq!(points, result.points_after.map(i64::from));
-        assert_eq!(pot, i64::from(result.riichi_sticks_after.points()) + i64::from(remainder));
+        assert_eq!(
+            pot,
+            i64::from(result.riichi_sticks_after.points()) + i64::from(remainder)
+        );
     }
 
     fn solvent_state() -> GameState {
@@ -1058,18 +1240,36 @@ mod tests {
         state.config.settlement.honba = Some(HonbaRules::STANDARD_FOUR_PLAYER);
 
         let result = tsumo(&state, winner(SOUTH, ordinary_info(), vec![]));
-        assert_eq!(shares(&result, TransferReason::Agari), SeatMap::new_four([500, 0, 300, 300]));
-        assert_eq!(shares(&result, TransferReason::Honba), SeatMap::new_four([200, 0, 200, 200]));
+        assert_eq!(
+            shares(&result, TransferReason::Agari),
+            SeatMap::new_four([500, 0, 300, 300])
+        );
+        assert_eq!(
+            shares(&result, TransferReason::Honba),
+            SeatMap::new_four([200, 0, 200, 200])
+        );
         assert_conserved(&state, &result);
 
         let result = tsumo(&state, winner(EAST, ordinary_info(), vec![]));
-        assert_eq!(shares(&result, TransferReason::Agari), SeatMap::new_four([0, 500, 500, 500]));
-        assert_eq!(shares(&result, TransferReason::Honba), SeatMap::new_four([0, 200, 200, 200]));
+        assert_eq!(
+            shares(&result, TransferReason::Agari),
+            SeatMap::new_four([0, 500, 500, 500])
+        );
+        assert_eq!(
+            shares(&result, TransferReason::Honba),
+            SeatMap::new_four([0, 200, 200, 200])
+        );
 
         for (seat, expected) in [(SOUTH, 1000), (EAST, 1500)] {
             let result = ron(&state, NORTH, vec![winner(seat, ordinary_info(), vec![])]);
-            assert_eq!(shares(&result, TransferReason::Agari), SeatMap::new_four([0, 0, 0, expected]));
-            assert_eq!(shares(&result, TransferReason::Honba), SeatMap::new_four([0, 0, 0, 600]));
+            assert_eq!(
+                shares(&result, TransferReason::Agari),
+                SeatMap::new_four([0, 0, 0, expected])
+            );
+            assert_eq!(
+                shares(&result, TransferReason::Honba),
+                SeatMap::new_four([0, 0, 0, 600])
+            );
             assert_conserved(&state, &result);
         }
     }
@@ -1083,38 +1283,71 @@ mod tests {
 
         // 子家满贯自摸：亲 4000 / 子 2000（合计 6000，自摸损），本场各 200（合计 400）。
         let result = tsumo(&state, winner(SOUTH, mangan_info(), vec![]));
-        assert_eq!(shares(&result, TransferReason::Agari), SeatMap::new_three([4000, 0, 2000]));
-        assert_eq!(shares(&result, TransferReason::Honba), SeatMap::new_three([200, 0, 200]));
+        assert_eq!(
+            shares(&result, TransferReason::Agari),
+            SeatMap::new_three([4000, 0, 2000])
+        );
+        assert_eq!(
+            shares(&result, TransferReason::Honba),
+            SeatMap::new_three([200, 0, 200])
+        );
         assert_conserved(&state, &result);
 
         // 亲家满贯自摸：两子各 4000（合计 8000）。
         let result = tsumo(&state, winner(EAST, mangan_info(), vec![]));
-        assert_eq!(shares(&result, TransferReason::Agari), SeatMap::new_three([0, 4000, 4000]));
-        assert_eq!(shares(&result, TransferReason::Honba), SeatMap::new_three([0, 200, 200]));
+        assert_eq!(
+            shares(&result, TransferReason::Agari),
+            SeatMap::new_three([0, 4000, 4000])
+        );
+        assert_eq!(
+            shares(&result, TransferReason::Honba),
+            SeatMap::new_three([0, 200, 200])
+        );
         assert_conserved(&state, &result);
 
         // 三麻荣和本场：每本场 200（2 本场 = 400）。
         let result = ron(&state, WEST, vec![winner(SOUTH, mangan_info(), vec![])]);
-        assert_eq!(shares(&result, TransferReason::Agari), SeatMap::new_three([0, 0, 8000]));
-        assert_eq!(shares(&result, TransferReason::Honba), SeatMap::new_three([0, 0, 400]));
+        assert_eq!(
+            shares(&result, TransferReason::Agari),
+            SeatMap::new_three([0, 0, 8000])
+        );
+        assert_eq!(
+            shares(&result, TransferReason::Honba),
+            SeatMap::new_three([0, 0, 400])
+        );
         assert_conserved(&state, &result);
 
         // 三麻役满包牌自摸：子家自摸损总计 24000，亲家自摸损总计 32000，本场全包 400。
-        let pao_child = tsumo(&state, winner(
-            SOUTH,
-            natural(&[(Yakuman::Daisangen, 1)]),
-            vec![liable(WEST, PaoReason::Daisangen)],
-        ));
-        assert_eq!(shares(&pao_child, TransferReason::Agari), SeatMap::new_three([0, 0, 24_000]));
-        assert_eq!(shares(&pao_child, TransferReason::Honba), SeatMap::new_three([0, 0, 400]));
+        let pao_child = tsumo(
+            &state,
+            winner(
+                SOUTH,
+                natural(&[(Yakuman::Daisangen, 1)]),
+                vec![liable(WEST, PaoReason::Daisangen)],
+            ),
+        );
+        assert_eq!(
+            shares(&pao_child, TransferReason::Agari),
+            SeatMap::new_three([0, 0, 24_000])
+        );
+        assert_eq!(
+            shares(&pao_child, TransferReason::Honba),
+            SeatMap::new_three([0, 0, 400])
+        );
         assert_conserved(&state, &pao_child);
 
-        let pao_dealer = tsumo(&state, winner(
-            EAST,
-            natural(&[(Yakuman::Daisangen, 1)]),
-            vec![liable(WEST, PaoReason::Daisangen)],
-        ));
-        assert_eq!(shares(&pao_dealer, TransferReason::Agari), SeatMap::new_three([0, 0, 32_000]));
+        let pao_dealer = tsumo(
+            &state,
+            winner(
+                EAST,
+                natural(&[(Yakuman::Daisangen, 1)]),
+                vec![liable(WEST, PaoReason::Daisangen)],
+            ),
+        );
+        assert_eq!(
+            shares(&pao_dealer, TransferReason::Agari),
+            SeatMap::new_three([0, 0, 32_000])
+        );
         assert_conserved(&state, &pao_dealer);
 
         // 三麻 2000 点听牌料覆盖全部 8 种听牌掩码，以及流局满贯（自摸损）。
@@ -1150,43 +1383,105 @@ mod tests {
         position(&mut ext, TileType::SOUTH, 3, 0);
         assert_eq!(
             settle(&ext, &draw, None).continuation,
-            RoundContinuation::NextRound { round_wind: TileType::WEST, kyoku: 1, honba: 1 }
+            RoundContinuation::NextRound {
+                round_wind: TileType::WEST,
+                kyoku: 1,
+                honba: 1
+            }
         );
         position(&mut ext, TileType::WEST, 3, 0);
         let ended = settle(&ext, &draw, None);
-        let RoundContinuation::Finished(game) = &ended.continuation else { panic!("finished") };
-        assert_eq!(game.rankings.map(|r| r.place), SeatMap::new_three([1, 2, 3]));
-        assert_eq!(game.rankings[EAST].score, exact(39_900 - 35_000 + 15_000, 1));
+        let RoundContinuation::Finished(game) = &ended.continuation else {
+            panic!("finished")
+        };
+        assert_eq!(
+            game.rankings.map(|r| r.place),
+            SeatMap::new_three([1, 2, 3])
+        );
+        assert_eq!(
+            game.rankings[EAST].score,
+            exact(39_900 - 35_000 + 15_000, 1)
+        );
     }
 
     #[test]
     fn dragons_and_winds_use_original_call_order_and_the_final_feeder() {
         let dragons = [TileType::HAKU, TileType::HATSU, TileType::CHUN];
-        let p = player("", vec![ankan(dragons[0]), kakan(dragons[1], EAST), minkan(dragons[2], WEST)], vec![]);
-        assert_eq!(final_set_feeder(&p.melds, Suit::Dragon, 3, PaoPriorSets::CalledOnly), None);
-        assert_eq!(final_set_feeder(&p.melds, Suit::Dragon, 3, PaoPriorSets::IncludeAnkan), Some(WEST));
-        let p = player("", vec![pon(dragons[0], NORTH), kakan(dragons[1], EAST), pon(dragons[2], WEST)], vec![]);
-        assert_eq!(final_set_feeder(&p.melds, Suit::Dragon, 3, PaoPriorSets::CalledOnly), Some(WEST));
+        let p = player(
+            "",
+            vec![
+                ankan(dragons[0]),
+                kakan(dragons[1], EAST),
+                minkan(dragons[2], WEST),
+            ],
+            vec![],
+        );
+        assert_eq!(
+            final_set_feeder(&p.melds, Suit::Dragon, 3, PaoPriorSets::CalledOnly),
+            None
+        );
+        assert_eq!(
+            final_set_feeder(&p.melds, Suit::Dragon, 3, PaoPriorSets::IncludeAnkan),
+            Some(WEST)
+        );
+        let p = player(
+            "",
+            vec![
+                pon(dragons[0], NORTH),
+                kakan(dragons[1], EAST),
+                pon(dragons[2], WEST),
+            ],
+            vec![],
+        );
+        assert_eq!(
+            final_set_feeder(&p.melds, Suit::Dragon, 3, PaoPriorSets::CalledOnly),
+            Some(WEST)
+        );
 
-        let p = player("", vec![
-            ankan(TileType::EAST), pon(TileType::SOUTH, EAST),
-            kakan(TileType::WEST, SOUTH), minkan(TileType::NORTH, NORTH),
-        ], vec![]);
-        assert_eq!(final_set_feeder(&p.melds, Suit::Wind, 4, PaoPriorSets::CalledOnly), None);
-        assert_eq!(final_set_feeder(&p.melds, Suit::Wind, 4, PaoPriorSets::IncludeAnkan), Some(NORTH));
-        let p = player("", vec![
-            pon(TileType::EAST, WEST), kakan(TileType::SOUTH, EAST),
-            minkan(TileType::WEST, SOUTH), ankan(TileType::NORTH),
-        ], vec![]);
-        assert_eq!(final_set_feeder(&p.melds, Suit::Wind, 4, PaoPriorSets::IncludeAnkan), None);
+        let p = player(
+            "",
+            vec![
+                ankan(TileType::EAST),
+                pon(TileType::SOUTH, EAST),
+                kakan(TileType::WEST, SOUTH),
+                minkan(TileType::NORTH, NORTH),
+            ],
+            vec![],
+        );
+        assert_eq!(
+            final_set_feeder(&p.melds, Suit::Wind, 4, PaoPriorSets::CalledOnly),
+            None
+        );
+        assert_eq!(
+            final_set_feeder(&p.melds, Suit::Wind, 4, PaoPriorSets::IncludeAnkan),
+            Some(NORTH)
+        );
+        let p = player(
+            "",
+            vec![
+                pon(TileType::EAST, WEST),
+                kakan(TileType::SOUTH, EAST),
+                minkan(TileType::WEST, SOUTH),
+                ankan(TileType::NORTH),
+            ],
+            vec![],
+        );
+        assert_eq!(
+            final_set_feeder(&p.melds, Suit::Wind, 4, PaoPriorSets::IncludeAnkan),
+            None
+        );
     }
 
     #[test]
     fn real_tiles_flow_through_agari_details_and_settlement() {
         let mut state = solvent_state();
         // 保留發的原位加杠及其来源。把不在和家手中的实体牌换入首张指示牌位置。
-        let crate::engine::GameStage::InRound(round) = &mut state.stage else { unreachable!() };
-        let crate::engine::RoundPlay::Playing { wall, .. } = &mut round.play else { unreachable!() };
+        let crate::engine::GameStage::InRound(round) = &mut state.stage else {
+            unreachable!()
+        };
+        let crate::engine::RoundPlay::Playing { wall, .. } = &mut round.play else {
+            unreachable!()
+        };
         let mut wire = serde_json::to_value(&*wall).unwrap();
         wire["tiles"].as_array_mut().unwrap().swap(89, 131);
         *wall = serde_json::from_value(wire).unwrap();
@@ -1194,18 +1489,50 @@ mod tests {
         state.config.settlement.pao.daisangen = true;
         state.config.settlement.pao.prior_sets = PaoPriorSets::CalledOnly;
         state.config.settlement.pao.ron_payment = PaoRonPayment::SplitWithSourceSeat;
-        set_player(&mut state, SOUTH, player("123m1p", vec![
-            pon(TileType::HAKU, EAST), kakan(TileType::HATSU, NORTH), pon(TileType::CHUN, WEST),
-        ], vec![]));
-        let source = AgariSource::Discard(super::super::DiscardRef { seat: NORTH, discard_index: 7 });
+        set_player(
+            &mut state,
+            SOUTH,
+            player(
+                "123m1p",
+                vec![
+                    pon(TileType::HAKU, EAST),
+                    kakan(TileType::HATSU, NORTH),
+                    pon(TileType::CHUN, WEST),
+                ],
+                vec![],
+            ),
+        );
+        let source = AgariSource::Discard(super::super::DiscardRef {
+            seat: NORTH,
+            discard_index: 7,
+        });
         let tile = tile(TileType::PIN_1, 3);
-        let details = agari_details(&state.round_view().unwrap(), source, tile, &[(SOUTH, AgariMethod::Ron)], None);
+        let details = agari_details(
+            &state.round_view().unwrap(),
+            source,
+            tile,
+            &[(SOUTH, AgariMethod::Ron)],
+            None,
+        );
         assert_eq!(details.winning_tile, tile);
         assert_eq!(details.source, source);
         assert_eq!(details.winners[0].info.base_points(), 8000);
-        assert_eq!(details.winners[0].pao, vec![liable(WEST, PaoReason::Daisangen)]);
-        let result = settle(&state, &EndReason::Ron { winners: vec![SOUTH], source_seat: NORTH }, Some(details));
-        assert_eq!(shares(&result, TransferReason::Agari), SeatMap::new_four([0, 0, 16_000, 16_000]));
+        assert_eq!(
+            details.winners[0].pao,
+            vec![liable(WEST, PaoReason::Daisangen)]
+        );
+        let result = settle(
+            &state,
+            &EndReason::Ron {
+                winners: vec![SOUTH],
+                source_seat: NORTH,
+            },
+            Some(details),
+        );
+        assert_eq!(
+            shares(&result, TransferReason::Agari),
+            SeatMap::new_four([0, 0, 16_000, 16_000])
+        );
         assert_conserved(&state, &result);
     }
 
@@ -1214,19 +1541,35 @@ mod tests {
         let mut state = solvent_state();
         state.config.agari.ura_dora = UraDora::AllRevealed;
         let mut p = player("123m456m789m46p11z", vec![], vec![]);
-        p.riichi = RiichiState::Active { kind: RiichiKind::Normal, ippatsu: false, declaration: 0 };
+        p.riichi = RiichiState::Active {
+            kind: RiichiKind::Normal,
+            ippatsu: false,
+            declaration: 0,
+        };
         set_player(&mut state, SOUTH, p);
-        set_player(&mut state, WEST, player("123s456s789s34p22z", vec![], vec![]));
+        set_player(
+            &mut state,
+            WEST,
+            player("123s456s789s34p22z", vec![], vec![]),
+        );
         let view = state.round_view().unwrap();
         let expected = view.wall.ura_indicator(0).unwrap();
         let details = agari_details(
-            &view, AgariSource::Discard(super::super::DiscardRef { seat: EAST, discard_index: 2 }),
-            tile(TileType::PIN_5, 3), &[(SOUTH, AgariMethod::Ron), (WEST, AgariMethod::Ron)], None,
+            &view,
+            AgariSource::Discard(super::super::DiscardRef {
+                seat: EAST,
+                discard_index: 2,
+            }),
+            tile(TileType::PIN_5, 3),
+            &[(SOUTH, AgariMethod::Ron), (WEST, AgariMethod::Ron)],
+            None,
         );
         assert_eq!(details.ura_indicators, vec![expected]);
         assert_eq!(details.winners.len(), 2);
         for w in details.winners {
-            let HanResult::Regular { dora, .. } = w.info.han else { unreachable!() };
+            let HanResult::Regular { dora, .. } = w.info.han else {
+                unreachable!()
+            };
             assert_eq!(dora.ura, 0);
         }
     }
@@ -1234,30 +1577,64 @@ mod tests {
     #[test]
     fn yakuman_scope_ron_split_and_same_source_are_accounted_per_winner() {
         let mut state = solvent_state();
-        let w = || winner(SOUTH, natural(&[(Yakuman::Daisangen, 1), (Yakuman::Tsuuiisou, 1)]),
-            vec![liable(WEST, PaoReason::Daisangen)]);
-        state.config.settlement.pao =
-            GameConfig::tenhou(GameMode::FourPlayer, GameLength::Hanchan).settlement.pao;
+        let w = || {
+            winner(
+                SOUTH,
+                natural(&[(Yakuman::Daisangen, 1), (Yakuman::Tsuuiisou, 1)]),
+                vec![liable(WEST, PaoReason::Daisangen)],
+            )
+        };
+        state.config.settlement.pao = GameConfig::tenhou(GameMode::FourPlayer, GameLength::Hanchan)
+            .settlement
+            .pao;
         assert_eq!(state.config.settlement.pao.scope, PaoScope::EntireHand);
         state.config.settlement.pao.ron_payment = PaoRonPayment::SplitWithSourceSeat;
-        assert_eq!(shares(&ron(&state, NORTH, vec![w()]), TransferReason::Agari), SeatMap::new_four([0, 0, 32_000, 32_000]));
+        assert_eq!(
+            shares(&ron(&state, NORTH, vec![w()]), TransferReason::Agari),
+            SeatMap::new_four([0, 0, 32_000, 32_000])
+        );
 
         state.config.settlement.pao = GameConfig::m_league().settlement.pao;
-        assert_eq!(state.config.settlement.pao.scope, PaoScope::TriggeringYakuman);
+        assert_eq!(
+            state.config.settlement.pao.scope,
+            PaoScope::TriggeringYakuman
+        );
         state.config.settlement.pao.ron_payment = PaoRonPayment::SplitWithSourceSeat;
         let result = ron(&state, NORTH, vec![w()]);
-        assert_eq!(shares(&result, TransferReason::Agari), SeatMap::new_four([0, 0, 16_000, 48_000]));
+        assert_eq!(
+            shares(&result, TransferReason::Agari),
+            SeatMap::new_four([0, 0, 16_000, 48_000])
+        );
         assert_conserved(&state, &result);
         let result = tsumo(&state, w());
-        assert_eq!(shares(&result, TransferReason::Agari), SeatMap::new_four([16_000, 0, 40_000, 8000]));
+        assert_eq!(
+            shares(&result, TransferReason::Agari),
+            SeatMap::new_four([16_000, 0, 40_000, 8000])
+        );
 
         state.config.settlement.pao.ron_payment = PaoRonPayment::LiablePaysAll;
-        assert_eq!(shares(&ron(&state, NORTH, vec![w()]), TransferReason::Agari), SeatMap::new_four([0, 0, 32_000, 32_000]));
-        for method in [PaoRonPayment::LiablePaysAll, PaoRonPayment::SplitWithSourceSeat] {
+        assert_eq!(
+            shares(&ron(&state, NORTH, vec![w()]), TransferReason::Agari),
+            SeatMap::new_four([0, 0, 32_000, 32_000])
+        );
+        for method in [
+            PaoRonPayment::LiablePaysAll,
+            PaoRonPayment::SplitWithSourceSeat,
+        ] {
             state.config.settlement.pao.ron_payment = method;
             let result = ron(&state, WEST, vec![w()]);
-            assert_eq!(shares(&result, TransferReason::Agari), SeatMap::new_four([0, 0, 64_000, 0]));
-            assert_eq!(result.transfers.iter().filter(|t| t.reason == TransferReason::Agari).count(), 1);
+            assert_eq!(
+                shares(&result, TransferReason::Agari),
+                SeatMap::new_four([0, 0, 64_000, 0])
+            );
+            assert_eq!(
+                result
+                    .transfers
+                    .iter()
+                    .filter(|t| t.reason == TransferReason::Agari)
+                    .count(),
+                1
+            );
         }
     }
 
@@ -1266,25 +1643,61 @@ mod tests {
         let mut state = solvent_state();
         position(&mut state, TileType::EAST, 1, 2);
         state.config.settlement.honba = Some(HonbaRules::STANDARD_FOUR_PLAYER);
-        let single = || winner(SOUTH, natural(&[(Yakuman::Daisuushii, 2)]),
-            vec![liable(WEST, PaoReason::Daisuushii)]);
-        let composite = || winner(SOUTH, natural(&[(Yakuman::Daisuushii, 1), (Yakuman::Tsuuiisou, 1)]),
-            vec![liable(WEST, PaoReason::Daisuushii)]);
+        let single = || {
+            winner(
+                SOUTH,
+                natural(&[(Yakuman::Daisuushii, 2)]),
+                vec![liable(WEST, PaoReason::Daisuushii)],
+            )
+        };
+        let composite = || {
+            winner(
+                SOUTH,
+                natural(&[(Yakuman::Daisuushii, 1), (Yakuman::Tsuuiisou, 1)]),
+                vec![liable(WEST, PaoReason::Daisuushii)],
+            )
+        };
 
         state.config.settlement.pao.honba.single = HonbaPayers {
-            tsumo: TsumoHonba::Liable, ron: RonHonba::SourceSeat,
+            tsumo: TsumoHonba::Liable,
+            ron: RonHonba::SourceSeat,
         };
         state.config.settlement.pao.honba.composite = HonbaPayers {
-            tsumo: TsumoHonba::AllOpponents, ron: RonHonba::Liable,
+            tsumo: TsumoHonba::AllOpponents,
+            ron: RonHonba::Liable,
         };
-        assert_eq!(shares(&tsumo(&state, single()), TransferReason::Honba), SeatMap::new_four([0, 0, 600, 0]));
-        assert_eq!(shares(&ron(&state, NORTH, vec![single()]), TransferReason::Honba), SeatMap::new_four([0, 0, 0, 600]));
-        assert_eq!(shares(&tsumo(&state, composite()), TransferReason::Honba), SeatMap::new_four([200, 0, 200, 200]));
-        assert_eq!(shares(&ron(&state, NORTH, vec![composite()]), TransferReason::Honba), SeatMap::new_four([0, 0, 600, 0]));
+        assert_eq!(
+            shares(&tsumo(&state, single()), TransferReason::Honba),
+            SeatMap::new_four([0, 0, 600, 0])
+        );
+        assert_eq!(
+            shares(&ron(&state, NORTH, vec![single()]), TransferReason::Honba),
+            SeatMap::new_four([0, 0, 0, 600])
+        );
+        assert_eq!(
+            shares(&tsumo(&state, composite()), TransferReason::Honba),
+            SeatMap::new_four([200, 0, 200, 200])
+        );
+        assert_eq!(
+            shares(
+                &ron(&state, NORTH, vec![composite()]),
+                TransferReason::Honba
+            ),
+            SeatMap::new_four([0, 0, 600, 0])
+        );
 
         state.config.settlement.pao = GameConfig::jpml_official().settlement.pao;
-        assert_eq!(shares(&tsumo(&state, composite()), TransferReason::Honba), SeatMap::new_four([200, 0, 200, 200]));
-        assert_eq!(shares(&ron(&state, NORTH, vec![composite()]), TransferReason::Honba), SeatMap::new_four([0, 0, 600, 0]));
+        assert_eq!(
+            shares(&tsumo(&state, composite()), TransferReason::Honba),
+            SeatMap::new_four([200, 0, 200, 200])
+        );
+        assert_eq!(
+            shares(
+                &ron(&state, NORTH, vec![composite()]),
+                TransferReason::Honba
+            ),
+            SeatMap::new_four([0, 0, 600, 0])
+        );
 
         let wrc = GameConfig::wrc().settlement.pao;
         state.config.settlement.pao = wrc;
@@ -1296,8 +1709,17 @@ mod tests {
             RonHonba::Liable => SeatMap::new_four([0, 0, 600, 0]),
             RonHonba::SourceSeat => SeatMap::new_four([0, 0, 0, 600]),
         };
-        assert_eq!(shares(&tsumo(&state, composite()), TransferReason::Honba), expected_tsumo);
-        assert_eq!(shares(&ron(&state, NORTH, vec![composite()]), TransferReason::Honba), expected_ron);
+        assert_eq!(
+            shares(&tsumo(&state, composite()), TransferReason::Honba),
+            expected_tsumo
+        );
+        assert_eq!(
+            shares(
+                &ron(&state, NORTH, vec![composite()]),
+                TransferReason::Honba
+            ),
+            expected_ron
+        );
     }
 
     #[test]
@@ -1306,28 +1728,85 @@ mod tests {
         state.config.settlement.pao.suukantsu_minkan = true;
         state.config.settlement.pao.minkan_rinshan = true;
         state.config.settlement.pao.scope = PaoScope::TriggeringYakuman;
-        let mut p = player("7z", vec![
-            ankan(TileType::MAN_1), ankan(TileType::SOU_1), minkan(TileType::WEST, NORTH),
-            kakan(TileType::PIN_3, EAST),
-        ], vec![]);
+        let mut p = player(
+            "7z",
+            vec![
+                ankan(TileType::MAN_1),
+                ankan(TileType::SOU_1),
+                minkan(TileType::WEST, NORTH),
+                kakan(TileType::PIN_3, EAST),
+            ],
+            vec![],
+        );
         let info = natural(&[(Yakuman::Suukantsu, 1)]);
         let config = state.config.settlement.pao;
-        assert!(liabilities(&p.melds, p.suukantsu_pao, &info, AgariMethod::Rinshan, None, &config).is_empty());
+        assert!(liabilities(
+            &p.melds,
+            p.suukantsu_pao,
+            &info,
+            AgariMethod::Rinshan,
+            None,
+            &config
+        )
+        .is_empty());
         p.suukantsu_pao = Some(NORTH);
-        assert_eq!(liabilities(&p.melds, p.suukantsu_pao, &info, AgariMethod::Tsumo, None, &config),
-            vec![liable(NORTH, PaoReason::Suukantsu)]);
-        let both = liabilities(&p.melds, p.suukantsu_pao, &info, AgariMethod::Rinshan, Some(NORTH), &config);
-        assert_eq!(both, vec![liable(NORTH, PaoReason::Suukantsu), liable(NORTH, PaoReason::MinkanRinshan)]);
+        assert_eq!(
+            liabilities(
+                &p.melds,
+                p.suukantsu_pao,
+                &info,
+                AgariMethod::Tsumo,
+                None,
+                &config
+            ),
+            vec![liable(NORTH, PaoReason::Suukantsu)]
+        );
+        let both = liabilities(
+            &p.melds,
+            p.suukantsu_pao,
+            &info,
+            AgariMethod::Rinshan,
+            Some(NORTH),
+            &config,
+        );
+        assert_eq!(
+            both,
+            vec![
+                liable(NORTH, PaoReason::Suukantsu),
+                liable(NORTH, PaoReason::MinkanRinshan)
+            ]
+        );
         let result = tsumo(&state, winner(SOUTH, info, both));
-        assert_eq!(shares(&result, TransferReason::Agari), SeatMap::new_four([0, 0, 0, 32_000]));
+        assert_eq!(
+            shares(&result, TransferReason::Agari),
+            SeatMap::new_four([0, 0, 0, 32_000])
+        );
         assert_conserved(&state, &result);
 
         let normal = ordinary_info();
-        let direct = liabilities(&p.melds, p.suukantsu_pao, &normal, AgariMethod::Rinshan, Some(WEST), &config);
+        let direct = liabilities(
+            &p.melds,
+            p.suukantsu_pao,
+            &normal,
+            AgariMethod::Rinshan,
+            Some(WEST),
+            &config,
+        );
         assert_eq!(direct, vec![liable(WEST, PaoReason::MinkanRinshan)]);
         let result = tsumo(&state, winner(SOUTH, normal, direct));
-        assert_eq!(shares(&result, TransferReason::Agari), SeatMap::new_four([0, 0, 1100, 0]));
-        assert!(liabilities(&p.melds, p.suukantsu_pao, &ordinary_info(), AgariMethod::Rinshan, None, &config).is_empty());
+        assert_eq!(
+            shares(&result, TransferReason::Agari),
+            SeatMap::new_four([0, 0, 1100, 0])
+        );
+        assert!(liabilities(
+            &p.melds,
+            p.suukantsu_pao,
+            &ordinary_info(),
+            AgariMethod::Rinshan,
+            None,
+            &config
+        )
+        .is_empty());
     }
 
     #[test]
@@ -1337,16 +1816,28 @@ mod tests {
         state.config.settlement.honba = Some(HonbaRules::STANDARD_FOUR_PLAYER);
         state.config.settlement.pao.scope = PaoScope::TriggeringYakuman;
         state.config.settlement.pao.honba.composite.tsumo = TsumoHonba::Liable;
-        let w = winner(SOUTH, natural(&[
-            (Yakuman::Daisangen, 1), (Yakuman::Suukantsu, 1), (Yakuman::Tsuuiisou, 1),
-        ]), vec![
-            liable(WEST, PaoReason::Daisangen),
-            liable(NORTH, PaoReason::Suukantsu),
-            liable(NORTH, PaoReason::MinkanRinshan),
-        ]);
+        let w = winner(
+            SOUTH,
+            natural(&[
+                (Yakuman::Daisangen, 1),
+                (Yakuman::Suukantsu, 1),
+                (Yakuman::Tsuuiisou, 1),
+            ]),
+            vec![
+                liable(WEST, PaoReason::Daisangen),
+                liable(NORTH, PaoReason::Suukantsu),
+                liable(NORTH, PaoReason::MinkanRinshan),
+            ],
+        );
         let result = tsumo(&state, w);
-        assert_eq!(shares(&result, TransferReason::Agari), SeatMap::new_four([0, 0, 32_000, 64_000]));
-        assert_eq!(shares(&result, TransferReason::Honba), SeatMap::new_four([0, 0, 300, 0]));
+        assert_eq!(
+            shares(&result, TransferReason::Agari),
+            SeatMap::new_four([0, 0, 32_000, 64_000])
+        );
+        assert_eq!(
+            shares(&result, TransferReason::Honba),
+            SeatMap::new_four([0, 0, 300, 0])
+        );
         assert_conserved(&state, &result);
     }
 
@@ -1364,34 +1855,67 @@ mod tests {
 
         let direct = liable(NORTH, PaoReason::MinkanRinshan);
         let ordinary = tsumo(&state, winner(SOUTH, ordinary_info(), vec![direct]));
-        assert_eq!(shares(&ordinary, TransferReason::Honba), SeatMap::new_four([0, 0, 0, 600]));
+        assert_eq!(
+            shares(&ordinary, TransferReason::Honba),
+            SeatMap::new_four([0, 0, 0, 600])
+        );
         let principal = shares(&ordinary, TransferReason::Agari);
         assert_eq!(principal.as_slice()[..3], [0, 0, 0]);
         assert!(principal[NORTH] > 0);
         assert_conserved(&state, &ordinary);
 
         let mut info = ordinary_info();
-        info.han = HanResult::Yakuman { items: vec![
-            crate::algorithm::YakumanItem { yakuman: Yakuman::Daisangen, multiplier: 1 },
-            crate::algorithm::YakumanItem { yakuman: Yakuman::Tsuuiisou, multiplier: 1 },
-        ] };
+        info.han = HanResult::Yakuman {
+            items: vec![
+                crate::algorithm::YakumanItem {
+                    yakuman: Yakuman::Daisangen,
+                    multiplier: 1,
+                },
+                crate::algorithm::YakumanItem {
+                    yakuman: Yakuman::Tsuuiisou,
+                    multiplier: 1,
+                },
+            ],
+        };
         info.base_points = 16_000;
 
         // 有天然役满，但没有计价的役满包牌时，直接岭上仍是唯一责任。
         let direct_only = tsumo(&state, winner(SOUTH, info.clone(), vec![direct]));
-        assert_eq!(shares(&direct_only, TransferReason::Agari), SeatMap::new_four([0, 0, 0, 64_000]));
-        assert_eq!(shares(&direct_only, TransferReason::Honba), SeatMap::new_four([0, 0, 0, 600]));
+        assert_eq!(
+            shares(&direct_only, TransferReason::Agari),
+            SeatMap::new_four([0, 0, 0, 64_000])
+        );
+        assert_eq!(
+            shares(&direct_only, TransferReason::Honba),
+            SeatMap::new_four([0, 0, 0, 600])
+        );
 
-        let w = winner(SOUTH, info, vec![direct, liable(WEST, PaoReason::Daisangen)]);
+        let w = winner(
+            SOUTH,
+            info,
+            vec![direct, liable(WEST, PaoReason::Daisangen)],
+        );
         let shared = tsumo(&state, w.clone());
-        assert_eq!(shares(&shared, TransferReason::Agari), SeatMap::new_four([0, 0, 32_000, 32_000]));
-        assert_eq!(shares(&shared, TransferReason::Honba), SeatMap::new_four([200, 0, 200, 200]));
+        assert_eq!(
+            shares(&shared, TransferReason::Agari),
+            SeatMap::new_four([0, 0, 32_000, 32_000])
+        );
+        assert_eq!(
+            shares(&shared, TransferReason::Honba),
+            SeatMap::new_four([200, 0, 200, 200])
+        );
         assert_conserved(&state, &shared);
 
         state.config.settlement.pao.honba.composite.tsumo = TsumoHonba::Liable;
         let single_payer = tsumo(&state, w);
-        assert_eq!(shares(&single_payer, TransferReason::Agari), SeatMap::new_four([0, 0, 32_000, 32_000]));
-        assert_eq!(shares(&single_payer, TransferReason::Honba), SeatMap::new_four([0, 0, 600, 0]));
+        assert_eq!(
+            shares(&single_payer, TransferReason::Agari),
+            SeatMap::new_four([0, 0, 32_000, 32_000])
+        );
+        assert_eq!(
+            shares(&single_payer, TransferReason::Honba),
+            SeatMap::new_four([0, 0, 600, 0])
+        );
         assert_conserved(&state, &single_payer);
     }
 
@@ -1403,27 +1927,49 @@ mod tests {
         state.config.settlement.honba = Some(HonbaRules::STANDARD_FOUR_PLAYER);
         for seat in [NORTH, SOUTH] {
             let mut p = player("", vec![], vec![]);
-            p.riichi = RiichiState::Active { kind: RiichiKind::Normal, ippatsu: false, declaration: 0 };
+            p.riichi = RiichiState::Active {
+                kind: RiichiKind::Normal,
+                ippatsu: false,
+                declaration: 0,
+            };
             set_player(&mut state, seat, p);
         }
-        let winners = || vec![
-            winner(SOUTH, ordinary_info(), vec![]),
-            winner(NORTH, ordinary_info(), vec![]),
-        ];
+        let winners = || {
+            vec![
+                winner(SOUTH, ordinary_info(), vec![]),
+                winner(NORTH, ordinary_info(), vec![]),
+            ]
+        };
         // 西放铳，北比南近。
         for (mode, expected) in [
-            (MultiRonRiichiSticks::NearestWinner, SeatMap::new_four([0, 0, 0, 5000])),
-            (MultiRonRiichiSticks::SplitWholeSticks, SeatMap::new_four([0, 2000, 0, 3000])),
-            (MultiRonRiichiSticks::RefundThenNearest, SeatMap::new_four([0, 1000, 0, 4000])),
+            (
+                MultiRonRiichiSticks::NearestWinner,
+                SeatMap::new_four([0, 0, 0, 5000]),
+            ),
+            (
+                MultiRonRiichiSticks::SplitWholeSticks,
+                SeatMap::new_four([0, 2000, 0, 3000]),
+            ),
+            (
+                MultiRonRiichiSticks::RefundThenNearest,
+                SeatMap::new_four([0, 1000, 0, 4000]),
+            ),
         ] {
             state.config.settlement.multi_ron_riichi_sticks = mode;
             state.config.settlement.multi_ron_honba = MultiRonHonba::NearestWinner;
             let result = ron(&state, WEST, winners());
             assert_eq!(awards(&result), expected);
             assert_eq!(result.riichi_sticks_after, RiichiSticks::ZERO);
-            let honba: Vec<_> = result.transfers.iter().filter(|t| t.reason == TransferReason::Honba).collect();
+            let honba: Vec<_> = result
+                .transfers
+                .iter()
+                .filter(|t| t.reason == TransferReason::Honba)
+                .collect();
             assert_eq!(honba.len(), 1);
-            assert_eq!((honba[0].to, honba[0].points), (PointAccount::Seat(NORTH), 600));
+            assert_eq!(
+                (honba[0].to, honba[0].points),
+                (PointAccount::Seat(NORTH), 600)
+            );
             assert_conserved(&state, &result);
         }
 
@@ -1433,42 +1979,79 @@ mod tests {
         assert_eq!(sum_from(&result, TransferReason::Honba, WEST), 1200);
         for seat in [SOUTH, NORTH] {
             assert!(result.transfers.iter().any(|t| {
-                t.to == PointAccount::Seat(seat) && t.reason == TransferReason::Honba && t.points == 600
+                t.to == PointAccount::Seat(seat)
+                    && t.reason == TransferReason::Honba
+                    && t.points == 600
             }));
         }
         set_player(&mut state, SOUTH, player("", vec![], vec![]));
-        assert_eq!(awards(&ron(&state, WEST, winners())), SeatMap::new_four([0, 0, 0, 5000]));
+        assert_eq!(
+            awards(&ron(&state, WEST, winners())),
+            SeatMap::new_four([0, 0, 0, 5000])
+        );
     }
 
     #[test]
     fn exhaustive_reason_uses_own_meld_policy_and_full_discard_history() {
         let mut state = solvent_state();
-        let river = Discard { tile: tile(TileType::NORTH, 1), kind: crate::core::DiscardKind::Tedashi, called_by: None };
-        let melds = vec![ankan(TileType::MAN_3), pon(TileType::EAST, WEST), pon(TileType::SOUTH, NORTH)];
+        let river = Discard {
+            tile: tile(TileType::NORTH, 1),
+            kind: crate::core::DiscardKind::Tedashi,
+            called_by: None,
+        };
+        let melds = vec![
+            ankan(TileType::MAN_3),
+            pon(TileType::EAST, WEST),
+            pon(TileType::SOUTH, NORTH),
+        ];
         let make = |discard| player("12m55p", melds.clone(), vec![discard]);
         set_player(&mut state, SOUTH, make(river.to_owned()));
         state.config.settlement.nagashi_mangan = true;
         for (policy, expected) in [
-            (TenpaiTiles::ConcealedOnly, true), (TenpaiTiles::IncludeOwnMelds, false),
+            (TenpaiTiles::ConcealedOnly, true),
+            (TenpaiTiles::IncludeOwnMelds, false),
         ] {
             state.config.play.tenpai_tiles = policy;
-            let EndReason::ExhaustiveDraw { tenpai, nagashi_mangan } =
-                exhaustive_reason(&state.round_view().unwrap()) else { unreachable!() };
+            let EndReason::ExhaustiveDraw {
+                tenpai,
+                nagashi_mangan,
+            } = exhaustive_reason(&state.round_view().unwrap())
+            else {
+                unreachable!()
+            };
             assert_eq!(tenpai[SOUTH], expected);
-            assert_eq!(nagashi_mangan, SeatMap::new_four([false, true, false, false]));
+            assert_eq!(
+                nagashi_mangan,
+                SeatMap::new_four([false, true, false, false])
+            );
         }
         let mut called = river;
-        called.called_by = Some(MeldRef { seat: NORTH, meld_index: 0 });
+        called.called_by = Some(MeldRef {
+            seat: NORTH,
+            meld_index: 0,
+        });
         set_player(&mut state, SOUTH, make(called));
         let EndReason::ExhaustiveDraw { nagashi_mangan, .. } =
-            exhaustive_reason(&state.round_view().unwrap()) else { unreachable!() };
+            exhaustive_reason(&state.round_view().unwrap())
+        else {
+            unreachable!()
+        };
         assert_eq!(nagashi_mangan, SeatMap::filled(GameMode::FourPlayer, false));
 
-        set_player(&mut state, SOUTH, make(Discard {
-            tile: tile(TileType::MAN_2, 3), kind: DiscardKind::Tsumogiri, called_by: None,
-        }));
+        set_player(
+            &mut state,
+            SOUTH,
+            make(Discard {
+                tile: tile(TileType::MAN_2, 3),
+                kind: DiscardKind::Tsumogiri,
+                called_by: None,
+            }),
+        );
         let EndReason::ExhaustiveDraw { nagashi_mangan, .. } =
-            exhaustive_reason(&state.round_view().unwrap()) else { unreachable!() };
+            exhaustive_reason(&state.round_view().unwrap())
+        else {
+            unreachable!()
+        };
         assert_eq!(nagashi_mangan, SeatMap::filled(GameMode::FourPlayer, false));
     }
 
@@ -1480,7 +2063,8 @@ mod tests {
         state.config.settlement.honba = Some(HonbaRules::STANDARD_FOUR_PLAYER);
         state.riichi_sticks = RiichiSticks::new(2);
         for mask in 0u8..16 {
-            let tenpai = SeatMap::from_fn(GameMode::FourPlayer, |seat| mask & (1 << seat.index()) != 0);
+            let tenpai =
+                SeatMap::from_fn(GameMode::FourPlayer, |seat| mask & (1 << seat.index()) != 0);
             let reason = EndReason::ExhaustiveDraw {
                 tenpai,
                 nagashi_mangan: SeatMap::filled(GameMode::FourPlayer, false),
@@ -1488,12 +2072,19 @@ mod tests {
             let result = settle(&state, &reason, None);
             let count = mask.count_ones() as i32;
             for &seat in GameMode::FourPlayer.seats() {
-                let delta = if count == 0 || count == 4 { 0 }
-                    else if tenpai[seat] { 3000 / count }
-                    else { -3000 / (4 - count) };
+                let delta = if count == 0 || count == 4 {
+                    0
+                } else if tenpai[seat] {
+                    3000 / count
+                } else {
+                    -3000 / (4 - count)
+                };
                 assert_eq!(result.points_after[seat] - state.points[seat], delta);
             }
-            assert!(result.transfers.iter().all(|t| t.points % 100 == 0 && t.reason == TransferReason::Noten));
+            assert!(result
+                .transfers
+                .iter()
+                .all(|t| t.points % 100 == 0 && t.reason == TransferReason::Noten));
             assert_eq!(result.riichi_sticks_after, RiichiSticks::new(2));
             assert_conserved(&state, &result);
         }
@@ -1502,12 +2093,23 @@ mod tests {
             nagashi_mangan: SeatMap::new_four([true, true, false, false]),
         };
         let result = settle(&state, &reason, None);
-        assert!(result.transfers.iter().all(|t| t.reason == TransferReason::NagashiMangan));
-        assert_eq!(result.points_after, SeatMap::new_four([208_000, 204_000, 194_000, 194_000]));
+        assert!(result
+            .transfers
+            .iter()
+            .all(|t| t.reason == TransferReason::NagashiMangan));
+        assert_eq!(
+            result.points_after,
+            SeatMap::new_four([208_000, 204_000, 194_000, 194_000])
+        );
         assert_eq!(result.riichi_sticks_after, RiichiSticks::new(2));
-        assert_eq!(result.continuation, RoundContinuation::NextRound {
-            round_wind: TileType::EAST, kyoku: 2, honba: 1,
-        });
+        assert_eq!(
+            result.continuation,
+            RoundContinuation::NextRound {
+                round_wind: TileType::EAST,
+                kyoku: 2,
+                honba: 1,
+            }
+        );
         assert_conserved(&state, &result);
     }
 
@@ -1522,7 +2124,10 @@ mod tests {
         position(&mut state, TileType::EAST, 1, 2);
         let result = settle(&state, &reason, None);
         assert!(result.transfers.is_empty());
-        assert!(matches!(result.continuation, RoundContinuation::NextRound { honba: 3, .. }));
+        assert!(matches!(
+            result.continuation,
+            RoundContinuation::NextRound { honba: 3, .. }
+        ));
         for config in [GameConfig::mu_league(), GameConfig::mu_cup()] {
             state.config = config;
             position(&mut state, TileType::EAST, 1, 0);
@@ -1531,11 +2136,20 @@ mod tests {
                 EndReason::AbortiveDraw(AbortReason::FourKans),
             ] {
                 let result = settle(&state, &reason, None);
-                assert!(matches!(result.continuation, RoundContinuation::NextRound { honba: 0, .. }));
+                assert!(matches!(
+                    result.continuation,
+                    RoundContinuation::NextRound { honba: 0, .. }
+                ));
             }
             let result = tsumo(&state, winner(EAST, ordinary_info(), vec![]));
-            assert!(result.transfers.iter().all(|t| t.reason != TransferReason::Honba));
-            assert!(matches!(result.continuation, RoundContinuation::NextRound { honba: 0, .. }));
+            assert!(result
+                .transfers
+                .iter()
+                .all(|t| t.reason != TransferReason::Honba));
+            assert!(matches!(
+                result.continuation,
+                RoundContinuation::NextRound { honba: 0, .. }
+            ));
         }
     }
 
@@ -1548,17 +2162,26 @@ mod tests {
         for repeat in [false, true] {
             state.config.end.repeat_on_abortive_draw = repeat;
             for abort in [
-                AbortReason::KyuushuKyuuhai { seat: WEST }, AbortReason::FourWindDiscards,
-                AbortReason::FourRiichi, AbortReason::FourKans,
-                AbortReason::TripleRon { claimants: [NORTH, EAST, SOUTH] },
+                AbortReason::KyuushuKyuuhai { seat: WEST },
+                AbortReason::FourWindDiscards,
+                AbortReason::FourRiichi,
+                AbortReason::FourKans,
+                AbortReason::TripleRon {
+                    claimants: [NORTH, EAST, SOUTH],
+                },
             ] {
                 let result = settle(&state, &EndReason::AbortiveDraw(abort), None);
                 assert!(result.transfers.is_empty());
                 assert_eq!(result.riichi_sticks_after, RiichiSticks::new(4));
                 assert_eq!(result.points_after, state.points);
-                assert_eq!(result.continuation, RoundContinuation::NextRound {
-                    round_wind: TileType::EAST, kyoku: if repeat { 2 } else { 3 }, honba: 4,
-                });
+                assert_eq!(
+                    result.continuation,
+                    RoundContinuation::NextRound {
+                        round_wind: TileType::EAST,
+                        kyoku: if repeat { 2 } else { 3 },
+                        honba: 4,
+                    }
+                );
             }
         }
     }
@@ -1571,14 +2194,26 @@ mod tests {
         let hit = |s: &GameState| ron(s, NORTH, vec![winner(SOUTH, ordinary_info(), vec![])]);
         let result = hit(&state);
         assert_eq!(result.points_after[NORTH], 0);
-        assert!(matches!(result.continuation, RoundContinuation::NextRound { .. }));
+        assert!(matches!(
+            result.continuation,
+            RoundContinuation::NextRound { .. }
+        ));
         state.config.end.tobi = Tobi::ZeroOrBelow;
-        assert!(matches!(hit(&state).continuation, RoundContinuation::Finished(_)));
+        assert!(matches!(
+            hit(&state).continuation,
+            RoundContinuation::Finished(_)
+        ));
         state.config.end.tobi = Tobi::BelowZero;
         state.points[NORTH] = 900;
-        assert!(matches!(hit(&state).continuation, RoundContinuation::Finished(_)));
+        assert!(matches!(
+            hit(&state).continuation,
+            RoundContinuation::Finished(_)
+        ));
         state.config.end.tobi = Tobi::Disabled;
-        assert!(matches!(hit(&state).continuation, RoundContinuation::NextRound { .. }));
+        assert!(matches!(
+            hit(&state).continuation,
+            RoundContinuation::NextRound { .. }
+        ));
     }
 
     #[test]
@@ -1601,19 +2236,38 @@ mod tests {
             state.config.length = length;
             state.points = SeatMap::new_four([29_900, 24_000, 23_000, 20_100]);
             position(&mut state, last, 4, 1);
-            assert_eq!(settle(&state, &draw, None).continuation, RoundContinuation::NextRound {
-                round_wind: extra, kyoku: 1, honba: 2,
-            });
+            assert_eq!(
+                settle(&state, &draw, None).continuation,
+                RoundContinuation::NextRound {
+                    round_wind: extra,
+                    kyoku: 1,
+                    honba: 2,
+                }
+            );
             state.points[EAST] = 30_000;
-            assert!(matches!(settle(&state, &draw, None).continuation, RoundContinuation::Finished(_)));
+            assert!(matches!(
+                settle(&state, &draw, None).continuation,
+                RoundContinuation::Finished(_)
+            ));
             position(&mut state, extra, 1, 0);
-            assert!(matches!(settle(&state, &draw, None).continuation, RoundContinuation::Finished(_)));
+            assert!(matches!(
+                settle(&state, &draw, None).continuation,
+                RoundContinuation::Finished(_)
+            ));
             state.points[EAST] = 29_900;
-            assert_eq!(settle(&state, &draw, None).continuation, RoundContinuation::NextRound {
-                round_wind: extra, kyoku: 2, honba: 1,
-            });
+            assert_eq!(
+                settle(&state, &draw, None).continuation,
+                RoundContinuation::NextRound {
+                    round_wind: extra,
+                    kyoku: 2,
+                    honba: 1,
+                }
+            );
             position(&mut state, extra, 4, 0);
-            assert!(matches!(settle(&state, &draw, None).continuation, RoundContinuation::Finished(_)));
+            assert!(matches!(
+                settle(&state, &draw, None).continuation,
+                RoundContinuation::Finished(_)
+            ));
         }
     }
 
@@ -1629,9 +2283,17 @@ mod tests {
         state.config.end.last_dealer.on_tenpai = DealerStop::First;
         state.config.ranking.ties = RankTies::SeatOrder;
         position(&mut state, TileType::SOUTH, 4, 1);
-        let multi = EndReason::Ron { winners: vec![SOUTH, NORTH], source_seat: EAST };
+        let multi = EndReason::Ron {
+            winners: vec![SOUTH, NORTH],
+            source_seat: EAST,
+        };
         let next = |s: &GameState, r: &EndReason, pts: [i32; 4]| {
-            next_round(&s.config, (round(s).round_wind, round(s).kyoku, round(s).honba), r, &SeatMap::new_four(pts))
+            next_round(
+                &s.config,
+                (round(s).round_wind, round(s).kyoku, round(s).honba),
+                r,
+                &SeatMap::new_four(pts),
+            )
         };
         assert!(next(&state, &multi, [22_000, 25_000, 27_000, 29_900]).is_some());
         assert!(next(&state, &multi, [22_000, 25_000, 27_000, 30_000]).is_none());
@@ -1661,7 +2323,11 @@ mod tests {
             nagashi_mangan: SeatMap::filled(GameMode::FourPlayer, false),
         };
         for (preset, expected, remainder) in [
-            (GameConfig::m_league(), SeatMap::new_four([800, 600, 600, 0]), 0),
+            (
+                GameConfig::m_league(),
+                SeatMap::new_four([800, 600, 600, 0]),
+                0,
+            ),
             (GameConfig::ema(), SeatMap::new_four([666, 666, 666, 0]), 2),
         ] {
             state.config = preset;
@@ -1678,13 +2344,19 @@ mod tests {
             assert_eq!(awards(&result), expected);
             assert_eq!(result.riichi_sticks_after, RiichiSticks::ZERO);
             assert_conserved(&state, &result);
-            let RoundContinuation::Finished(game) = &result.continuation else { unreachable!() };
+            let RoundContinuation::Finished(game) = &result.continuation else {
+                unreachable!()
+            };
             assert_eq!(game.rounding_remainder, remainder);
-            assert_eq!(game.rankings.map(|r| r.place), SeatMap::new_four([1, 1, 1, 4]));
+            assert_eq!(
+                game.rankings.map(|r| r.place),
+                SeatMap::new_four([1, 1, 1, 4])
+            );
             for seat in [EAST, SOUTH, WEST] {
                 let rank = game.rankings[seat];
                 assert_eq!(rank.placement_bonus, exact(1000, 3));
-                let raw = i64::from(game.points[seat]) - i64::from(state.config.ranking.return_points);
+                let raw =
+                    i64::from(game.points[seat]) - i64::from(state.config.ranking.return_points);
                 assert_eq!(rank.score, exact(raw * 3 + 1000, 3));
             }
         }
@@ -1698,7 +2370,10 @@ mod tests {
             PlacementBonus::Fixed(PlacementRow::Four([1000, 0, -1000, -1000]));
         config.ranking.ties = RankTies::Share(TieRemainder::SeatOrder);
         config.end.final_riichi_sticks = FinalRiichiSticks::LeaveOnTable;
-        let mut ledger = Ledger::new(SeatMap::new_four([40_000, 20_000, 20_000, 20_000]), RiichiSticks::new(3));
+        let mut ledger = Ledger::new(
+            SeatMap::new_four([40_000, 20_000, 20_000, 20_000]),
+            RiichiSticks::new(3),
+        );
         let result = finish_game(&mut ledger, &config);
         assert_eq!(result.unallocated_riichi_sticks, RiichiSticks::new(3));
         assert_eq!(result.rounding_remainder, 0);
@@ -1706,15 +2381,29 @@ mod tests {
         // 末三家合计 -2000 点，起家顺最早者得到较高的一份。
         assert_eq!(
             result.rankings.map(|r| r.placement_bonus),
-            SeatMap::new_four([exact(1000, 1), exact(-600, 1), exact(-700, 1), exact(-700, 1)])
+            SeatMap::new_four([
+                exact(1000, 1),
+                exact(-600, 1),
+                exact(-700, 1),
+                exact(-700, 1)
+            ])
         );
 
         config.ranking.ties = RankTies::SeatOrder;
         config.end.final_riichi_sticks = FinalRiichiSticks::FirstBySeat;
-        let mut ledger = Ledger::new(SeatMap::new_four([10_000, 30_000, 30_000, 30_000]), RiichiSticks::new(2));
+        let mut ledger = Ledger::new(
+            SeatMap::new_four([10_000, 30_000, 30_000, 30_000]),
+            RiichiSticks::new(2),
+        );
         let result = finish_game(&mut ledger, &config);
-        assert_eq!(result.points, SeatMap::new_four([10_000, 32_000, 30_000, 30_000]));
-        assert_eq!(result.rankings.map(|r| r.place), SeatMap::new_four([4, 1, 2, 3]));
+        assert_eq!(
+            result.points,
+            SeatMap::new_four([10_000, 32_000, 30_000, 30_000])
+        );
+        assert_eq!(
+            result.rankings.map(|r| r.place),
+            SeatMap::new_four([4, 1, 2, 3])
+        );
         assert_eq!(result.unallocated_riichi_sticks, RiichiSticks::ZERO);
         assert_eq!(result.rankings[SOUTH].score, exact(3000, 1));
     }
@@ -1722,8 +2411,10 @@ mod tests {
     #[test]
     fn jpml_all_five_floating_rows_include_threshold_equality() {
         let mut config = GameConfig::jpml_official();
-        let PlacementBonus::ByFloatingCount { threshold, by_count: FloatingBonus::Four(rows) } =
-            config.ranking.placement
+        let PlacementBonus::ByFloatingCount {
+            threshold,
+            by_count: FloatingBonus::Four(rows),
+        } = config.ranking.placement
         else {
             panic!("JPML official uses 4-player floating placement bonuses");
         };
@@ -1744,8 +2435,7 @@ mod tests {
                 assert_eq!(
                     rank.score,
                     exact(
-                        i64::from(points[seat])
-                            - i64::from(config.ranking.return_points)
+                        i64::from(points[seat]) - i64::from(config.ranking.return_points)
                             + i64::from(bonus),
                         1,
                     )
@@ -1768,7 +2458,10 @@ mod tests {
             by_count: FloatingBonus::Four(rows),
         };
 
-        let mut ledger = Ledger::new(SeatMap::new_four([29_000, 25_000, 24_000, 21_000]), RiichiSticks::new(1));
+        let mut ledger = Ledger::new(
+            SeatMap::new_four([29_000, 25_000, 24_000, 21_000]),
+            RiichiSticks::new(1),
+        );
         let game = finish_game(&mut ledger, &config);
         assert_eq!(game.points[EAST], 30_000);
         assert_eq!(game.rankings[EAST].score, exact(20_000, 1));
@@ -1784,17 +2477,29 @@ mod tests {
         state.config.settlement.honba = Some(HonbaRules::THREE_PLAYER_RON_300_TSUMO_100);
 
         let tsumo_res = tsumo(&state, winner(SOUTH, ordinary_info(), vec![]));
-        assert_eq!(shares(&tsumo_res, TransferReason::Honba), SeatMap::new_three([200, 0, 200]));
+        assert_eq!(
+            shares(&tsumo_res, TransferReason::Honba),
+            SeatMap::new_three([200, 0, 200])
+        );
         assert_conserved(&state, &tsumo_res);
 
         let ron_res = ron(&state, WEST, vec![winner(SOUTH, ordinary_info(), vec![])]);
-        assert_eq!(shares(&ron_res, TransferReason::Honba), SeatMap::new_three([0, 0, 600]));
+        assert_eq!(
+            shares(&ron_res, TransferReason::Honba),
+            SeatMap::new_three([0, 0, 600])
+        );
         assert_conserved(&state, &ron_res);
 
         state.config.settlement.honba = Some(HonbaRules::THREE_PLAYER_1000);
         let tsumo_res = tsumo(&state, winner(SOUTH, ordinary_info(), vec![]));
-        assert_eq!(shares(&tsumo_res, TransferReason::Honba), SeatMap::new_three([1000, 0, 1000]));
+        assert_eq!(
+            shares(&tsumo_res, TransferReason::Honba),
+            SeatMap::new_three([1000, 0, 1000])
+        );
         let ron_res = ron(&state, WEST, vec![winner(SOUTH, ordinary_info(), vec![])]);
-        assert_eq!(shares(&ron_res, TransferReason::Honba), SeatMap::new_three([0, 0, 2000]));
+        assert_eq!(
+            shares(&ron_res, TransferReason::Honba),
+            SeatMap::new_three([0, 0, 2000])
+        );
     }
 }

@@ -290,8 +290,14 @@ fn parse_tile_sequence_token(chunk: &[u8; 2]) -> Option<(TileType, bool)> {
         (b'1'..=b'9', b'm') => Some((TileType::from_suit_ordinal(Suit::Man, digit - b'0')?, false)),
         (b'1'..=b'9', b'p') => Some((TileType::from_suit_ordinal(Suit::Pin, digit - b'0')?, false)),
         (b'1'..=b'9', b's') => Some((TileType::from_suit_ordinal(Suit::Sou, digit - b'0')?, false)),
-        (b'1'..=b'4', b'z') => Some((TileType::from_suit_ordinal(Suit::Wind, digit - b'0')?, false)),
-        (b'5'..=b'7', b'z') => Some((TileType::from_suit_ordinal(Suit::Dragon, digit - b'4')?, false)),
+        (b'1'..=b'4', b'z') => Some((
+            TileType::from_suit_ordinal(Suit::Wind, digit - b'0')?,
+            false,
+        )),
+        (b'5'..=b'7', b'z') => Some((
+            TileType::from_suit_ordinal(Suit::Dragon, digit - b'4')?,
+            false,
+        )),
         _ => None,
     }
 }
@@ -340,7 +346,10 @@ mod tests {
         assert!(!wall.is_fresh());
         assert_eq!(wall.draw_rinshan(), Ok(order[135]));
         assert_eq!(wall.tiles(), &order);
-        assert_eq!(Wall::new(&order[..135]), Err(CoreError::InvalidWallLength(135)));
+        assert_eq!(
+            Wall::new(&order[..135]),
+            Err(CoreError::InvalidWallLength(135))
+        );
         let mut too_many = order.to_vec();
         too_many.push(order[0]);
         assert_eq!(Wall::new(too_many), Err(CoreError::InvalidWallLength(137)));
@@ -491,11 +500,16 @@ mod tests {
     #[test]
     fn tile_sequence_round_trips_three_red_four_player_and_four_red_three_player() {
         let four = Wall::new(ordered_4p()).expect("valid 4p wall");
-        let encoded_4p = four.to_tile_sequence(|t| t.copy_index() == 0 && t.tile_type().is_number() && t.tile_type().ordinal() == 5);
+        let encoded_4p = four.to_tile_sequence(|t| {
+            t.copy_index() == 0 && t.tile_type().is_number() && t.tile_type().ordinal() == 5
+        });
         assert_eq!(encoded_4p.len(), 272);
-        let decoded_4p = Wall::from_tile_sequence(GameMode::FourPlayer, &encoded_4p).expect("parse 4p tile sequence");
+        let decoded_4p = Wall::from_tile_sequence(GameMode::FourPlayer, &encoded_4p)
+            .expect("parse 4p tile sequence");
         assert_eq!(
-            decoded_4p.to_tile_sequence(|t| t.copy_index() == 0 && t.tile_type().is_number() && t.tile_type().ordinal() == 5),
+            decoded_4p.to_tile_sequence(|t| t.copy_index() == 0
+                && t.tile_type().is_number()
+                && t.tile_type().ordinal() == 5),
             encoded_4p
         );
         // 统一王牌按幢成对布局：第 0 组表/里指示牌在 131 / 130
@@ -509,10 +523,15 @@ mod tests {
         };
         let encoded_3p = three.to_tile_sequence(is_four_red);
         assert_eq!(encoded_3p.len(), 216);
-        let decoded_3p = Wall::from_tile_sequence(GameMode::ThreePlayer, &encoded_3p).expect("parse 3p tile sequence");
+        let decoded_3p = Wall::from_tile_sequence(GameMode::ThreePlayer, &encoded_3p)
+            .expect("parse 3p tile sequence");
         assert_eq!(decoded_3p.to_tile_sequence(is_four_red), encoded_3p);
         assert_eq!(
-            decoded_3p.tiles().iter().filter(|&&t| is_four_red(t)).count(),
+            decoded_3p
+                .tiles()
+                .iter()
+                .filter(|&&t| is_four_red(t))
+                .count(),
             4
         );
 

@@ -1,7 +1,7 @@
 //! Unified game timelines, player perspectives and audits.
 mod audit;
-mod evidence;
 mod details;
+mod evidence;
 mod game_end_audit;
 mod native;
 mod replay;

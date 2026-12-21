@@ -27,9 +27,7 @@ use riichi_mahjong::engine::{
     response_window, EndReason, Engine, GameChange, GameMessage, GameState, NextStep, Phase,
     ResponseSlot, ResponseSource, RoundView, SubmitStatus, WindowId,
 };
-use riichi_mahjong::engine_log::{
-    decode_line, encode_line, LogEntry, MessageId, LogLine,
-};
+use riichi_mahjong::engine_log::{decode_line, encode_line, LogEntry, LogLine, MessageId};
 use riichi_mahjong::rules::{AgariRules, GameConfig, GameLength};
 
 const SEED: u64 = 0x6d61_686a_6f6e_6701;
@@ -121,8 +119,13 @@ fn measure(
     println!(
         "{name:30} median {median:11.1} ns/op  min {:11.1}  max {:11.1}  \
          {:12.0} ops/s  cases {:4}  passes {:5}  in {:016x}  out {:016x}",
-        timings[0], timings[SAMPLES - 1], 1e9 / median, operations_per_pass, passes,
-        input_digest.0, output_digest.0,
+        timings[0],
+        timings[SAMPLES - 1],
+        1e9 / median,
+        operations_per_pass,
+        passes,
+        input_digest.0,
+        output_digest.0,
     );
     median
 }
@@ -191,7 +194,12 @@ fn random_counts(rng: &mut SplitMix64, size: usize, tile_set: TileSet) -> TileCo
 
 fn equivalent_suits(hand: TileCounts, variant: usize) -> TileCounts {
     const PERMUTATIONS: [[usize; 3]; 6] = [
-        [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0],
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
     ];
     let permutation = PERMUTATIONS[variant / 2];
     let mut values = *hand.as_array();
@@ -214,15 +222,28 @@ struct Corpus {
 impl Corpus {
     fn new() -> Self {
         let mut rng = SplitMix64(SEED);
-        let random_13 = (0..256).map(|_| random_counts(&mut rng, 13, TileSet::FourPlayer)).collect();
-        let random_14 = (0..256).map(|_| random_counts(&mut rng, 14, TileSet::FourPlayer)).collect();
-        let short = (0..128).map(|i| random_counts(&mut rng, [1, 4, 7, 10][i % 4], TileSet::FourPlayer)).collect();
+        let random_13 = (0..256)
+            .map(|_| random_counts(&mut rng, 13, TileSet::FourPlayer))
+            .collect();
+        let random_14 = (0..256)
+            .map(|_| random_counts(&mut rng, 14, TileSet::FourPlayer))
+            .collect();
+        let short = (0..128)
+            .map(|i| random_counts(&mut rng, [1, 4, 7, 10][i % 4], TileSet::FourPlayer))
+            .collect();
 
         let special = [
-            "1122m4455p7788s6z", "1122m4455p7788s66z",
-            "19m19p19s1234567z", "119m19p19s1234567z",
-            "119m19p19s123456z", "1111m22p33s44556z", "1111m22p33s445566z",
-        ].into_iter().map(counts).collect();
+            "1122m4455p7788s6z",
+            "1122m4455p7788s66z",
+            "19m19p19s1234567z",
+            "119m19p19s1234567z",
+            "119m19p19s123456z",
+            "1111m22p33s44556z",
+            "1111m22p33s445566z",
+        ]
+        .into_iter()
+        .map(counts)
+        .collect();
 
         let mut mixed = Vec::new();
         let mut tenpai = Vec::new();
@@ -238,8 +259,12 @@ impl Corpus {
                 mixed.push(hand);
             }
             for pattern in [
-                "123m456p789s46m22p", "123456789m4456p", "1112345678999m",
-                "1112234567999m", "1122334455667m", "1122m4455p7788s6z",
+                "123m456p789s46m22p",
+                "123456789m4456p",
+                "1112345678999m",
+                "1112234567999m",
+                "1122334455667m",
+                "1122m4455p7788s6z",
                 "119m19p19s123456z",
             ] {
                 let hand = equivalent_suits(counts(pattern), variant);
@@ -249,7 +274,14 @@ impl Corpus {
         }
         rng.shuffle(&mut mixed);
         rng.shuffle(&mut tenpai);
-        Self { random_13, random_14, short, special, mixed, tenpai }
+        Self {
+            random_13,
+            random_14,
+            short,
+            special,
+            mixed,
+            tenpai,
+        }
     }
 }
 
@@ -302,7 +334,9 @@ impl AgariCase {
         let mut copies = [0; 34];
         let mut take = |kind: TileType| {
             let index = &mut copies[kind.index()];
-            let tile = kind.with_copy(*index).expect("at most four physical copies");
+            let tile = kind
+                .with_copy(*index)
+                .expect("at most four physical copies");
             *index += 1;
             tile
         };
@@ -313,14 +347,22 @@ impl AgariCase {
         let win = take(win);
         let mut melds = Melds::default();
         if let Some(start) = chi {
-            melds.push(Meld::chi(
-                [take(start), take(start.neighbor(1).unwrap())],
-                take(start.neighbor(2).unwrap()),
-                Seat::WEST,
-            ).expect("valid chi")).expect("fixture chi");
+            melds
+                .push(
+                    Meld::chi(
+                        [take(start), take(start.neighbor(1).unwrap())],
+                        take(start.neighbor(2).unwrap()),
+                        Seat::WEST,
+                    )
+                    .expect("valid chi"),
+                )
+                .expect("fixture chi");
         }
         Self {
-            hand, counts, melds, win,
+            hand,
+            counts,
+            melds,
+            win,
             context: AgariContext {
                 mode: GameMode::FourPlayer,
                 round_wind: TileType::EAST,
@@ -339,7 +381,8 @@ impl AgariCase {
     }
 
     fn query<T>(
-        &self, rules: &AgariRules,
+        &self,
+        rules: &AgariRules,
         score: impl FnOnce(&Hand, &Melds, Tile, &AgariContext, &AgariRules) -> T,
     ) -> T {
         score(&self.hand, &self.melds, self.win, &self.context, rules)
@@ -351,18 +394,39 @@ fn agari_cases(rules: &AgariRules) -> Vec<AgariCase> {
     let mut cases = vec![
         AgariCase::new(bare, TileType::CHUN, AgariMethod::Ron, None),
         AgariCase::new(bare, TileType::MAN_5, AgariMethod::Ron, None),
-        AgariCase::new("234s45m456p678s22p", TileType::MAN_6, AgariMethod::Tsumo, None),
+        AgariCase::new(
+            "234s45m456p678s22p",
+            TileType::MAN_6,
+            AgariMethod::Tsumo,
+            None,
+        ),
         AgariCase::new("123456789m4456p", TileType::PIN_4, AgariMethod::Ron, None),
         AgariCase::new("1122334455667m", TileType::MAN_7, AgariMethod::Ron, None),
         AgariCase::new("1112345678999m", TileType::MAN_5, AgariMethod::Ron, None),
-        AgariCase::new("119m19p19s123456z", TileType::CHUN, AgariMethod::RobAnkan, None),
-        AgariCase::new("45m456p678s22p", TileType::MAN_6, AgariMethod::Ron, Some(TileType::SOU_2)),
+        AgariCase::new(
+            "119m19p19s123456z",
+            TileType::CHUN,
+            AgariMethod::RobAnkan,
+            None,
+        ),
+        AgariCase::new(
+            "45m456p678s22p",
+            TileType::MAN_6,
+            AgariMethod::Ron,
+            Some(TileType::SOU_2),
+        ),
         AgariCase::new(bare, TileType::MAN_5, AgariMethod::FirstRon, None),
     ];
     let mut riichi = cases[1].clone();
     riichi.context.riichi = AgariRiichi::Normal { ippatsu: true };
-    riichi.context.dora_indicators.push(TileType::MAN_4.with_copy(3).unwrap());
-    riichi.context.ura_indicators.push(TileType::PIN_1.with_copy(3).unwrap());
+    riichi
+        .context
+        .dora_indicators
+        .push(TileType::MAN_4.with_copy(3).unwrap());
+    riichi
+        .context
+        .ura_indicators
+        .push(TileType::PIN_1.with_copy(3).unwrap());
     cases.push(riichi);
 
     let mut forbidden = cases[2].clone();
@@ -373,20 +437,36 @@ fn agari_cases(rules: &AgariRules) -> Vec<AgariCase> {
     invalid.context.dora_indicators.push(invalid.win);
     cases.push(invalid);
 
-    let classes: Vec<_> = cases.iter().map(|case| match case.evaluate(rules) {
-        Ok(info) => match info.han {
-            HanResult::Regular { .. } => "regular",
-            HanResult::Yakuman { .. } => "yakuman",
-        },
-        Err(AgariError::InvalidInput(_)) => "invalid",
-        Err(AgariError::NotComplete) => "incomplete",
-        Err(AgariError::NoYaku) => "no_yaku",
-        Err(AgariError::ForbiddenMethod(_)) => "forbidden",
-    }).collect();
-    assert_eq!(classes, [
-        "incomplete", "no_yaku", "regular", "regular", "regular", "yakuman",
-        "yakuman", "regular", "regular", "regular", "forbidden", "invalid",
-    ]);
+    let classes: Vec<_> = cases
+        .iter()
+        .map(|case| match case.evaluate(rules) {
+            Ok(info) => match info.han {
+                HanResult::Regular { .. } => "regular",
+                HanResult::Yakuman { .. } => "yakuman",
+            },
+            Err(AgariError::InvalidInput(_)) => "invalid",
+            Err(AgariError::NotComplete) => "incomplete",
+            Err(AgariError::NoYaku) => "no_yaku",
+            Err(AgariError::ForbiddenMethod(_)) => "forbidden",
+        })
+        .collect();
+    assert_eq!(
+        classes,
+        [
+            "incomplete",
+            "no_yaku",
+            "regular",
+            "regular",
+            "regular",
+            "yakuman",
+            "yakuman",
+            "regular",
+            "regular",
+            "regular",
+            "forbidden",
+            "invalid",
+        ]
+    );
     cases
 }
 
@@ -394,7 +474,9 @@ fn baseline_can_agari(case: &AgariCase, rules: &AgariRules) -> Result<bool, Agar
     match case.evaluate(rules) {
         Ok(_) => Ok(true),
         Err(AgariError::InvalidInput(error)) => Err(error),
-        Err(AgariError::NotComplete | AgariError::NoYaku | AgariError::ForbiddenMethod(_)) => Ok(false),
+        Err(AgariError::NotComplete | AgariError::NoYaku | AgariError::ForbiddenMethod(_)) => {
+            Ok(false)
+        }
     }
 }
 
@@ -417,8 +499,14 @@ impl Coverage {
             GameChange::KanEstablished { .. } => self.kans += 1,
             GameChange::KitaEstablished { .. } => self.kita += 1,
             GameChange::RiichiEstablished { .. } => self.riichi += 1,
-            GameChange::RoundEnded { reason: EndReason::ExhaustiveDraw { .. }, .. } => self.exhaustive += 1,
-            GameChange::RoundEnded { reason: EndReason::Tsumo { .. } | EndReason::Ron { .. }, .. } => {
+            GameChange::RoundEnded {
+                reason: EndReason::ExhaustiveDraw { .. },
+                ..
+            } => self.exhaustive += 1,
+            GameChange::RoundEnded {
+                reason: EndReason::Tsumo { .. } | EndReason::Ron { .. },
+                ..
+            } => {
                 self.agari += 1;
             }
             _ => {}
@@ -435,13 +523,23 @@ struct WindowInput<'a> {
 
 fn fresh_discard_window(state: &GameState) -> Option<WindowInput<'_>> {
     let view = state.round_view()?;
-    let Phase::Response(phase) = view.phase else { return None };
+    let Phase::Response(phase) = view.phase else {
+        return None;
+    };
     if !matches!(phase.source, ResponseSource::Discard { .. })
-        || phase.window.slots.values().any(|s| matches!(s, ResponseSlot::Locked(_)))
+        || phase
+            .window
+            .slots
+            .values()
+            .any(|s| matches!(s, ResponseSlot::Locked(_)))
     {
         return None;
     }
-    Some(WindowInput { view, id: phase.window.window_id, source: phase.source })
+    Some(WindowInput {
+        view,
+        id: phase.window.window_id,
+        source: phase.source,
+    })
 }
 
 struct WindowCorpus {
@@ -452,7 +550,11 @@ struct WindowCorpus {
 
 impl WindowCorpus {
     fn new(seed: u64) -> Self {
-        Self { seen: 0, states: Vec::new(), rng: SplitMix64(seed) }
+        Self {
+            seen: 0,
+            states: Vec::new(),
+            rng: SplitMix64(seed),
+        }
     }
 
     fn observe(&mut self, state: &GameState) {
@@ -499,8 +601,11 @@ fn load_trace(
     for (i, line) in lines.enumerate() {
         inputs.frame(line.as_bytes());
         let message_number = i + 1;
-        let LogLine::Event(LogEntry::MessageReceived { message_id, message }) =
-            decode_line(line).unwrap_or_else(|err| panic!("{name}, message {message_number}: {err}"))
+        let LogLine::Event(LogEntry::MessageReceived {
+            message_id,
+            message,
+        }) = decode_line(line)
+            .unwrap_or_else(|err| panic!("{name}, message {message_number}: {err}"))
         else {
             panic!("{name}: expected input message {message_number}");
         };
@@ -517,7 +622,10 @@ fn load_trace(
             coverage.observe(change);
         }
         let processed = LogEntry::MessageProcessed {
-            message_id, status: step.status, changes: step.changes, next: step.next,
+            message_id,
+            status: step.status,
+            changes: step.changes,
+            next: step.next,
         };
         outputs.frame(encode_line(&LogLine::Event(processed)).unwrap().as_bytes());
         messages.push(message);
@@ -525,7 +633,11 @@ fn load_trace(
     assert_eq!(engine.next(), NextStep::Finished, "{name}");
     assert_eq!(coverage.rounds, rules.mode.player_count() * 2, "{name}");
     println!("  {name}: {} messages, {coverage:?}", messages.len());
-    Trace { rules, messages, coverage }
+    Trace {
+        rules,
+        messages,
+        coverage,
+    }
 }
 
 struct ReplayCorpus {
@@ -538,15 +650,24 @@ impl ReplayCorpus {
     fn load(fixtures: &[(&str, &str)], windows: &mut WindowCorpus) -> Self {
         let mut inputs = Digest::new();
         let mut outputs = Digest::new();
-        let traces = fixtures.iter().map(|&(name, fixture)| {
-            load_trace(name, fixture, &mut inputs, &mut outputs, windows)
-        }).collect();
-        Self { traces, inputs, outputs }
+        let traces = fixtures
+            .iter()
+            .map(|&(name, fixture)| load_trace(name, fixture, &mut inputs, &mut outputs, windows))
+            .collect();
+        Self {
+            traces,
+            inputs,
+            outputs,
+        }
     }
 }
 
 fn bench_replay(name: &str, replay: ReplayCorpus) {
-    let ReplayCorpus { traces, inputs, outputs } = replay;
+    let ReplayCorpus {
+        traces,
+        inputs,
+        outputs,
+    } = replay;
     let submits: usize = traces.iter().map(|trace| trace.messages.len()).sum();
     let rounds: usize = traces.iter().map(|trace| trace.coverage.rounds).sum();
     let ns_per_submit = measure(name, submits, inputs, outputs, |passes| {
@@ -570,15 +691,22 @@ fn bench_replay(name: &str, replay: ReplayCorpus) {
     println!(
         "  {name} unit = submit; {submits} submits / {rounds} rounds / {} games per pass; \
          median {:.1} rounds/s, {:.1} games/s",
-        traces.len(), rounds as f64 / pass_seconds, traces.len() as f64 / pass_seconds,
+        traces.len(),
+        rounds as f64 / pass_seconds,
+        traces.len() as f64 / pass_seconds,
     );
 }
 
 fn analysis_rows(counts: &TileCounts, tile_set: TileSet) -> DiscardRows {
     let mut rows = [None; 34];
-    for (kind, child) in DiscardAnalysis::new(counts, tile_set).expect("discard corpus").discards() {
+    for (kind, child) in DiscardAnalysis::new(counts, tile_set)
+        .expect("discard corpus")
+        .discards()
+    {
         rows[kind.index()] = Some((
-            child.shanten(), child.ukeire_mask().bits(), child.theoretical_ukeire_count(),
+            child.shanten(),
+            child.ukeire_mask().bits(),
+            child.theoretical_ukeire_count(),
         ));
     }
     rows
@@ -592,8 +720,15 @@ fn improvement_corpus(fixture: &str, tile_set: TileSet) -> [Vec<TileCounts>; 4] 
         let group = groups.get_mut(distance).expect("fixture shanten in 0..=3");
         let hand = counts(notation);
         assert_eq!(hand.total(), 13, "{notation}");
-        assert!(TileType::all().all(|tile| tile_set.contains_type(tile) || hand.get(tile) == 0), "{notation}");
-        assert_eq!(shanten(&hand, tile_set), distance as i8, "{tile_set:?} {notation}");
+        assert!(
+            TileType::all().all(|tile| tile_set.contains_type(tile) || hand.get(tile) == 0),
+            "{notation}"
+        );
+        assert_eq!(
+            shanten(&hand, tile_set),
+            distance as i8,
+            "{tile_set:?} {notation}"
+        );
         assert!(!group.contains(&hand), "duplicate fixture hand: {notation}");
         group.push(hand);
     }
@@ -605,18 +740,39 @@ fn improvement_corpus(fixture: &str, tile_set: TileSet) -> [Vec<TileCounts>; 4] 
 
 fn bench_sanma_and_improvements() {
     // Each group contains 32 distinct, fixed 13-tile hands sampled from its legal deck.
-    let full = improvement_corpus(include_str!("fixtures/improvements-full.txt"), TileSet::FourPlayer);
-    let sanma = improvement_corpus(include_str!("fixtures/improvements-sanma.txt"), TileSet::ThreePlayer);
+    let full = improvement_corpus(
+        include_str!("fixtures/improvements-full.txt"),
+        TileSet::FourPlayer,
+    );
+    let sanma = improvement_corpus(
+        include_str!("fixtures/improvements-sanma.txt"),
+        TileSet::ThreePlayer,
+    );
     let mut rng = SplitMix64(SEED ^ 7);
-    let random_13: Vec<_> = (0..256).map(|_| random_counts(&mut rng, 13, TileSet::ThreePlayer)).collect();
-    let random_14: Vec<_> = (0..256).map(|_| random_counts(&mut rng, 14, TileSet::ThreePlayer)).collect();
-    bench_cases("shanten_random_13_sanma", &random_13, |c| shanten(c, TileSet::ThreePlayer));
-    bench_cases("shanten_random_14_sanma", &random_14, |c| shanten(c, TileSet::ThreePlayer));
+    let random_13: Vec<_> = (0..256)
+        .map(|_| random_counts(&mut rng, 13, TileSet::ThreePlayer))
+        .collect();
+    let random_14: Vec<_> = (0..256)
+        .map(|_| random_counts(&mut rng, 14, TileSet::ThreePlayer))
+        .collect();
+    bench_cases("shanten_random_13_sanma", &random_13, |c| {
+        shanten(c, TileSet::ThreePlayer)
+    });
+    bench_cases("shanten_random_14_sanma", &random_14, |c| {
+        shanten(c, TileSet::ThreePlayer)
+    });
     bench_cases("waits_tenpai_sanma", &sanma[0], waits);
-    bench_cases("ukeire_mask_random_13_sanma", &random_13, |c| ukeire_mask(c, TileSet::ThreePlayer));
-    bench_cases("discard_14_analysis_sanma", &random_14[..32], |c| analysis_rows(c, TileSet::ThreePlayer));
+    bench_cases("ukeire_mask_random_13_sanma", &random_13, |c| {
+        ukeire_mask(c, TileSet::ThreePlayer)
+    });
+    bench_cases("discard_14_analysis_sanma", &random_14[..32], |c| {
+        analysis_rows(c, TileSet::ThreePlayer)
+    });
 
-    for (label, tile_set, groups) in [("full", TileSet::FourPlayer, full), ("sanma", TileSet::ThreePlayer, sanma)] {
+    for (label, tile_set, groups) in [
+        ("full", TileSet::FourPlayer, full),
+        ("sanma", TileSet::ThreePlayer, sanma),
+    ] {
         for (distance, hands) in groups.iter().enumerate() {
             let name = format!("improvements_{label}_shanten_{distance}");
             bench_cases(&name, hands, |c| improvements_mask(c, tile_set));
@@ -625,13 +781,26 @@ fn bench_sanma_and_improvements() {
 }
 
 fn bench_response_windows(name: &str, windows: &WindowCorpus) {
-    let hot: Vec<_> = windows.states.iter().map(|state| fresh_discard_window(state).unwrap()).collect();
+    let hot: Vec<_> = windows
+        .states
+        .iter()
+        .map(|state| fresh_discard_window(state).unwrap())
+        .collect();
     assert!(!hot.is_empty(), "{name}");
     for case in &hot {
-        let Phase::Response(phase) = case.view.phase else { unreachable!() };
-        assert_eq!(response_window(&case.view, case.id, &case.source).unwrap(), phase.window);
+        let Phase::Response(phase) = case.view.phase else {
+            unreachable!()
+        };
+        assert_eq!(
+            response_window(&case.view, case.id, &case.source).unwrap(),
+            phase.window
+        );
     }
-    println!("  {name}: {} of {} fresh discard windows requiring a response", hot.len(), windows.seen);
+    println!(
+        "  {name}: {} of {} fresh discard windows requiring a response",
+        hot.len(),
+        windows.seen
+    );
     bench_cases(name, &hot, |c| {
         response_window(&c.view, c.id, &c.source).expect("captured discard source")
     });
@@ -639,15 +808,22 @@ fn bench_response_windows(name: &str, windows: &WindowCorpus) {
 
 /// Checks every value and the frozen corpus-v1 output fingerprint outside timing.
 fn paired<I: Debug, O: Debug + PartialEq>(
-    name: &'static str, cases: &[I], golden: u64,
-    baseline: impl Fn(&I) -> O, query: impl Fn(&I) -> O,
+    name: &'static str,
+    cases: &[I],
+    golden: u64,
+    baseline: impl Fn(&I) -> O,
+    query: impl Fn(&I) -> O,
 ) {
     let mut checksum = 0xcbf2_9ce4_8422_2325u64;
     for case in cases {
         let result = query(case);
         assert_eq!(result, baseline(case), "{name}, {case:?}");
         let frame = format!("{result:?}");
-        for byte in (frame.len() as u64).to_le_bytes().into_iter().chain(frame.bytes()) {
+        for byte in (frame.len() as u64)
+            .to_le_bytes()
+            .into_iter()
+            .chain(frame.bytes())
+        {
             checksum = (checksum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
         }
     }
@@ -657,7 +833,9 @@ fn paired<I: Debug, O: Debug + PartialEq>(
 
 fn main() {
     if cfg!(debug_assertions) {
-        eprintln!("algorithm_perf measures optimized builds; use cargo bench --bench algorithm_perf");
+        eprintln!(
+            "algorithm_perf measures optimized builds; use cargo bench --bench algorithm_perf"
+        );
         return;
     }
 
@@ -670,55 +848,122 @@ fn main() {
     println!("algorithm_perf suite v2; seed {SEED:016x}; {SAMPLES} samples; checksums from one untimed pass");
     // These input-only JSONL traces freeze the rules, walls and submitted choices.
     let mut full_windows = WindowCorpus::new(SEED ^ 3);
-    let full_replay = ReplayCorpus::load(&[
-        ("kan-riichi-pon", include_str!("fixtures/kan-riichi-pon.jsonl")),
-        ("ron", include_str!("fixtures/ron.jsonl")),
-    ], &mut full_windows);
+    let full_replay = ReplayCorpus::load(
+        &[
+            (
+                "kan-riichi-pon",
+                include_str!("fixtures/kan-riichi-pon.jsonl"),
+            ),
+            ("ron", include_str!("fixtures/ron.jsonl")),
+        ],
+        &mut full_windows,
+    );
     let mut sanma_windows = WindowCorpus::new(SEED ^ 5);
     let sanma_replay = ReplayCorpus::load(
-        &[("sanma", include_str!("fixtures/sanma.jsonl"))], &mut sanma_windows,
+        &[("sanma", include_str!("fixtures/sanma.jsonl"))],
+        &mut sanma_windows,
     );
     assert!(sanma_replay.traces[0].coverage.kita > 0);
 
-    bench_cases("shanten_random_13", &hands.random_13, |c| shanten(c, TileSet::FourPlayer));
+    bench_cases("shanten_random_13", &hands.random_13, |c| {
+        shanten(c, TileSet::FourPlayer)
+    });
     let mut wide_sample_rng = SplitMix64(SEED ^ 4);
-    let wide_sample: Vec<_> = (0..4096).map(|_| random_counts(&mut wide_sample_rng, 13, TileSet::FourPlayer)).collect();
-    bench_cases("shanten_random_13_wide", &wide_sample, |c| shanten(c, TileSet::FourPlayer));
-    bench_cases("shanten_random_14", &hands.random_14, |c| shanten(c, TileSet::FourPlayer));
-    bench_cases("shanten_tenpai", &hands.tenpai, |c| shanten(c, TileSet::FourPlayer));
-    bench_cases("shanten_special", &hands.special, |c| shanten(c, TileSet::FourPlayer));
-    bench_cases("shanten_short_1_4_7_10", &hands.short, |c| shanten(c, TileSet::FourPlayer));
+    let wide_sample: Vec<_> = (0..4096)
+        .map(|_| random_counts(&mut wide_sample_rng, 13, TileSet::FourPlayer))
+        .collect();
+    bench_cases("shanten_random_13_wide", &wide_sample, |c| {
+        shanten(c, TileSet::FourPlayer)
+    });
+    bench_cases("shanten_random_14", &hands.random_14, |c| {
+        shanten(c, TileSet::FourPlayer)
+    });
+    bench_cases("shanten_tenpai", &hands.tenpai, |c| {
+        shanten(c, TileSet::FourPlayer)
+    });
+    bench_cases("shanten_special", &hands.special, |c| {
+        shanten(c, TileSet::FourPlayer)
+    });
+    bench_cases("shanten_short_1_4_7_10", &hands.short, |c| {
+        shanten(c, TileSet::FourPlayer)
+    });
 
     bench_cases("waits_mixed", &hands.mixed, waits);
     bench_cases("waits_tenpai_and_chinitsu", &hands.tenpai, waits);
     bench_cases("wait_kinds_from_waits_mixed", &hands.mixed, wait_tile_bits);
-    bench_cases("ukeire_random_13", &hands.random_13, |c| ukeire(c, TileSet::FourPlayer));
+    bench_cases("ukeire_random_13", &hands.random_13, |c| {
+        ukeire(c, TileSet::FourPlayer)
+    });
     // Full passes remain affordable on the pre-optimization implementation.
-    bench_cases("improvements_random_13", &hands.random_13[..8], |c| improvements(c, TileSet::FourPlayer));
-    bench_cases("improvements_tenpai_13", &hands.tenpai[..8], |c| improvements(c, TileSet::FourPlayer));
+    bench_cases("improvements_random_13", &hands.random_13[..8], |c| {
+        improvements(c, TileSet::FourPlayer)
+    });
+    bench_cases("improvements_tenpai_13", &hands.tenpai[..8], |c| {
+        improvements(c, TileSet::FourPlayer)
+    });
     bench_cases("discard_14_baseline", &hands.random_14[..32], discard_rows);
 
-    bench_cases("decompose_hand", &agari, |c| decompose_hand(&c.counts, c.win.tile_type()));
+    bench_cases("decompose_hand", &agari, |c| {
+        decompose_hand(&c.counts, c.win.tile_type())
+    });
     bench_cases("agari_info", &agari, |c| c.evaluate(&scoring));
-    bench_cases("agari_info_base_points", &agari, |c| c.evaluate(&scoring).map(|info| info.base_points()));
-    bench_cases("agari_info_can_agari", &agari, |c| baseline_can_agari(c, &scoring));
+    bench_cases("agari_info_base_points", &agari, |c| {
+        c.evaluate(&scoring).map(|info| info.base_points())
+    });
+    bench_cases("agari_info_can_agari", &agari, |c| {
+        baseline_can_agari(c, &scoring)
+    });
 
-    paired("wait_mask_mixed", &hands.mixed, 0x7bd5_5391_c9b3_2629,
-        wait_tile_bits, |c| wait_mask(c).bits());
+    paired(
+        "wait_mask_mixed",
+        &hands.mixed,
+        0x7bd5_5391_c9b3_2629,
+        wait_tile_bits,
+        |c| wait_mask(c).bits(),
+    );
     // These pairs compare equal results through APIs that share the mask implementation.
-    paired("ukeire_mask_random_13", &hands.random_13, 0xe73d_9b9e_3235_f495,
-        |c| ukeire(c, TileSet::FourPlayer), |c| ukeire_mask(c, TileSet::FourPlayer).to_bool_array());
-    paired("improvements_mask_random_13", &hands.random_13[..8], 0xa41f_621f_0395_e09d,
-        |c| improvements(c, TileSet::FourPlayer), |c| improvements_mask(c, TileSet::FourPlayer).to_bool_array());
-    paired("improvements_mask_tenpai_13", &hands.tenpai[..8], 0x0de8_ed07_5d8a_f1f3,
-        |c| improvements(c, TileSet::FourPlayer), |c| improvements_mask(c, TileSet::FourPlayer).to_bool_array());
-    paired("discard_14_analysis", &hands.random_14[..32], 0x50a4_4186_6739_6194,
-        discard_rows, |c| analysis_rows(c, TileSet::FourPlayer));
-    paired("agari_base_points", &agari, 0xd60d_9da8_37af_0f7c,
+    paired(
+        "ukeire_mask_random_13",
+        &hands.random_13,
+        0xe73d_9b9e_3235_f495,
+        |c| ukeire(c, TileSet::FourPlayer),
+        |c| ukeire_mask(c, TileSet::FourPlayer).to_bool_array(),
+    );
+    paired(
+        "improvements_mask_random_13",
+        &hands.random_13[..8],
+        0xa41f_621f_0395_e09d,
+        |c| improvements(c, TileSet::FourPlayer),
+        |c| improvements_mask(c, TileSet::FourPlayer).to_bool_array(),
+    );
+    paired(
+        "improvements_mask_tenpai_13",
+        &hands.tenpai[..8],
+        0x0de8_ed07_5d8a_f1f3,
+        |c| improvements(c, TileSet::FourPlayer),
+        |c| improvements_mask(c, TileSet::FourPlayer).to_bool_array(),
+    );
+    paired(
+        "discard_14_analysis",
+        &hands.random_14[..32],
+        0x50a4_4186_6739_6194,
+        discard_rows,
+        |c| analysis_rows(c, TileSet::FourPlayer),
+    );
+    paired(
+        "agari_base_points",
+        &agari,
+        0xd60d_9da8_37af_0f7c,
         |c| c.evaluate(&scoring).map(|info| info.base_points()),
-        |c| c.query(&scoring, agari_base_points));
-    paired("can_agari", &agari, 0x2dca_47c5_7fde_3cd3,
-        |c| baseline_can_agari(c, &scoring), |c| c.query(&scoring, can_agari));
+        |c| c.query(&scoring, agari_base_points),
+    );
+    paired(
+        "can_agari",
+        &agari,
+        0x2dca_47c5_7fde_3cd3,
+        |c| baseline_can_agari(c, &scoring),
+        |c| c.query(&scoring, can_agari),
+    );
 
     bench_sanma_and_improvements();
     bench_response_windows("response_window_hot", &full_windows);

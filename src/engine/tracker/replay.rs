@@ -79,9 +79,7 @@ impl EventTracker {
         let ura_indicators = ura_names
             .iter()
             .take(ura_count)
-            .map(|tile| {
-                pool.resolve(tile).map_err(|error| error.to_string())
-            })
+            .map(|tile| pool.resolve(tile).map_err(|error| error.to_string()))
             .collect::<Result<Vec<_>, _>>()?;
         let mut winners = Vec::with_capacity(claims.len());
         let mut winning_tile = None;

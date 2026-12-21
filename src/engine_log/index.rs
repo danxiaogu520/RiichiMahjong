@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::TileType;
 use crate::engine::GameChange;
 
-use super::{LogEntry, EngineLog, MessageId, LogError};
+use super::{EngineLog, LogEntry, LogError, MessageId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,12 +40,25 @@ impl<'a> RoundIndex<'a> {
         let mut entries: Vec<RoundIndexEntry> = Vec::new();
         record.walk(|batch| {
             for (change_index, change) in batch.changes.iter().enumerate() {
-                let location = ChangeLocation { message_id: batch.id, change_index };
+                let location = ChangeLocation {
+                    message_id: batch.id,
+                    change_index,
+                };
                 match change {
-                    GameChange::RoundStarted { round_wind, kyoku, honba, .. } => {
+                    GameChange::RoundStarted {
+                        round_wind,
+                        kyoku,
+                        honba,
+                        ..
+                    } => {
                         entries.push(RoundIndexEntry {
-                            round_index: entries.len(), round_wind: *round_wind, kyoku: *kyoku, honba: *honba,
-                            wall_message_id: batch.id, started: location, ended: None,
+                            round_index: entries.len(),
+                            round_wind: *round_wind,
+                            kyoku: *kyoku,
+                            honba: *honba,
+                            wall_message_id: batch.id,
+                            started: location,
+                            ended: None,
                         });
                     }
                     GameChange::RoundEnded { .. } => {
@@ -59,20 +72,32 @@ impl<'a> RoundIndex<'a> {
         Ok(Self { record, entries })
     }
 
-    pub fn entries(&self) -> &[RoundIndexEntry] { &self.entries }
+    pub fn entries(&self) -> &[RoundIndexEntry] {
+        &self.entries
+    }
 
-    pub fn get(&self, round_index: usize) -> Option<&RoundIndexEntry> { self.entries.get(round_index) }
+    pub fn get(&self, round_index: usize) -> Option<&RoundIndexEntry> {
+        self.entries.get(round_index)
+    }
 
     /// Slice from `RoundStarted` through `RoundEnded` inclusive (or up to the latest committed change in progress).
     pub fn changes(&self, round_index: usize) -> Option<Vec<&'a GameChange>> {
         let entry = self.get(round_index)?;
         let first = usize::try_from(entry.started.message_id.raw() - 1).ok()?;
-        let end = entry.ended.map_or(self.record.events.len() / 2, |p| p.message_id.raw() as usize);
+        let end = entry.ended.map_or(self.record.events.len() / 2, |p| {
+            p.message_id.raw() as usize
+        });
         let mut result = Vec::new();
         for batch in first..end {
             let LogEntry::MessageProcessed { changes, .. } = &self.record.events[batch * 2 + 1]
-                else { unreachable!("validated message pair") };
-            let lo = if batch == first { entry.started.change_index } else { 0 };
+            else {
+                unreachable!("validated message pair")
+            };
+            let lo = if batch == first {
+                entry.started.change_index
+            } else {
+                0
+            };
             let hi = match entry.ended {
                 Some(loc) if batch + 1 == end => loc.change_index + 1,
                 _ => changes.len(),
@@ -96,17 +121,32 @@ mod tests {
         let (mut record, mut engine) = opened(config);
         resolve_first(&mut record, &mut engine, false, true, false);
         let window_id = id(&engine);
-        send(&mut record, &mut engine, GameMessage::Wall { window_id, wall: wall() });
+        send(
+            &mut record,
+            &mut engine,
+            GameMessage::Wall {
+                window_id,
+                wall: wall(),
+            },
+        );
         let index = RoundIndex::build(&record).unwrap();
         assert_eq!(index.entries().len(), 2);
         assert_eq!(index.get(0).unwrap().wall_message_id, MessageId::new(1));
         assert_eq!(index.get(1).unwrap().round_index, 1);
         assert_eq!(index.get(1).unwrap().ended, None);
         let first = index.changes(0).unwrap();
-        assert!(matches!(first.first(), Some(GameChange::RoundStarted { .. })));
+        assert!(matches!(
+            first.first(),
+            Some(GameChange::RoundStarted { .. })
+        ));
         assert!(matches!(first.last(), Some(GameChange::RoundEnded { .. })));
-        assert!(!first.iter().any(|c| matches!(c, GameChange::RoundReady { .. })));
-        assert!(matches!(index.changes(1).unwrap().last(), Some(GameChange::TileDrawn { .. })));
+        assert!(!first
+            .iter()
+            .any(|c| matches!(c, GameChange::RoundReady { .. })));
+        assert!(matches!(
+            index.changes(1).unwrap().last(),
+            Some(GameChange::TileDrawn { .. })
+        ));
         assert!(index.changes(2).is_none());
     }
 }

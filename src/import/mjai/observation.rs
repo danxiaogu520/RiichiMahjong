@@ -1,4 +1,4 @@
-use super::{Event, is_hidden_tile, parse_tile};
+use super::{is_hidden_tile, parse_tile, Event};
 use crate::core::{GameMode, TileType};
 use crate::engine::{EventTracker, TrackerError};
 use crate::import::{util, ReplayError};

@@ -111,13 +111,13 @@ pub mod core;
 pub mod engine;
 #[cfg(feature = "record")]
 #[cfg_attr(docsrs, doc(cfg(feature = "record")))]
-pub mod record;
-#[cfg(feature = "record")]
-#[cfg_attr(docsrs, doc(cfg(feature = "record")))]
 pub mod engine_log;
 #[cfg(feature = "import")]
 #[cfg_attr(docsrs, doc(cfg(feature = "import")))]
 pub mod import;
+#[cfg(feature = "record")]
+#[cfg_attr(docsrs, doc(cfg(feature = "record")))]
+pub mod record;
 pub mod rules;
 #[cfg(feature = "runner")]
 #[cfg_attr(docsrs, doc(cfg(feature = "runner")))]

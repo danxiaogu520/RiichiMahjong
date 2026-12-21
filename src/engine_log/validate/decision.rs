@@ -8,18 +8,19 @@ use super::{
 
 /// These changes map directly to an external input; all other changes are produced automatically by that step.
 fn needs_input(change: &GameChange) -> bool {
-    matches!(change,
+    matches!(
+        change,
         GameChange::RoundStarted { .. }
-        | GameChange::TileDiscarded { .. }
-        | GameChange::RiichiDeclared { .. }
-        | GameChange::KanDeclared { .. }
-        | GameChange::KitaDeclared { .. }
-        | GameChange::ResponseLocked { .. }
-        | GameChange::RoundEnded {
-            reason: EndReason::Tsumo { .. }
-                | EndReason::AbortiveDraw(AbortReason::KyuushuKyuuhai { .. }),
-            ..
-        }
+            | GameChange::TileDiscarded { .. }
+            | GameChange::RiichiDeclared { .. }
+            | GameChange::KanDeclared { .. }
+            | GameChange::KitaDeclared { .. }
+            | GameChange::ResponseLocked { .. }
+            | GameChange::RoundEnded {
+                reason: EndReason::Tsumo { .. }
+                    | EndReason::AbortiveDraw(AbortReason::KyuushuKyuuhai { .. }),
+                ..
+            }
     )
 }
 
@@ -28,18 +29,30 @@ pub(super) fn check_input(message: &GameMessage, changes: &[GameChange]) -> Chec
     let first = effects.next();
     let matches = match message {
         GameMessage::Wall { .. } => matches!(first, Some(GameChange::RoundStarted { .. })),
-        GameMessage::Choose { window_id, seat, choice: Choice::Response(response) } => {
+        GameMessage::Choose {
+            window_id,
+            seat,
+            choice: Choice::Response(response),
+        } => {
             matches!(first, Some(GameChange::ResponseLocked { window_id: id, seat: actor, response: used })
                 if id == window_id && actor == seat && used == response)
         }
-        GameMessage::Choose { seat, choice: Choice::Action(action), .. } => match action {
+        GameMessage::Choose {
+            seat,
+            choice: Choice::Action(action),
+            ..
+        } => match action {
             Action::Discard(tile) => matches!(
                 first,
                 Some(GameChange::TileDiscarded { seat: actor, discard, .. })
                     if actor == seat && discard.tile == *tile
             ),
             Action::Riichi(tile) => {
-                let Some(GameChange::RiichiDeclared { seat: who, declaration }) = first else {
+                let Some(GameChange::RiichiDeclared {
+                    seat: who,
+                    declaration,
+                }) = first
+                else {
                     return Err("riichi action lacks its preceding riichi declaration");
                 };
                 who == seat
@@ -96,11 +109,18 @@ impl Table {
     }
 
     pub(super) fn kan_count(&self) -> usize {
-        self.melds.values().flat_map(|melds| melds.as_slice()).filter(|m| m.is_kan()).count()
+        self.melds
+            .values()
+            .flat_map(|melds| melds.as_slice())
+            .filter(|m| m.is_kan())
+            .count()
     }
 
     pub(super) fn require_kan_capacity(&self) -> Check<()> {
-        if self.kan_count() >= 4 || self.wall.live_remaining() == 0 || self.wall.rinshan_remaining() == 0 {
+        if self.kan_count() >= 4
+            || self.wall.live_remaining() == 0
+            || self.wall.rinshan_remaining() == 0
+        {
             Err("kan without replacement capacity")
         } else {
             Ok(())
@@ -115,7 +135,12 @@ impl Table {
         }
     }
 
-    pub(super) fn lock(&mut self, seat: Seat, response: &Response, config: &GameConfig) -> Check<()> {
+    pub(super) fn lock(
+        &mut self,
+        seat: Seat,
+        response: &Response,
+        config: &GameConfig,
+    ) -> Check<()> {
         if !self.mode.contains_seat(seat) {
             return Err("responder seat is inactive in this game mode");
         }
@@ -126,8 +151,13 @@ impl Table {
         match response {
             Response::Pass => {}
             Response::Ron => {
-                if matches!(self.turn, Turn::Kan { proposal: KanProposal::Ankan { .. }, .. })
-                    && !config.agari.kokushi_rob_ankan
+                if matches!(
+                    self.turn,
+                    Turn::Kan {
+                        proposal: KanProposal::Ankan { .. },
+                        ..
+                    }
+                ) && !config.agari.kokushi_rob_ankan
                 {
                     return Err("locked ron on a non-robbable ankan");
                 }
@@ -144,17 +174,41 @@ impl Table {
                 }
                 let called = self.rivers[source].as_slice()[reference.discard_index].tile;
                 let (meld, spent): (Meld, &[_]) = match response {
-                    Response::Chi { tiles } if self.mode.allows_chi() && seat == source.next_in(self.mode) => {
-                        (Meld::Chi { tiles: *tiles, called, from: source }, tiles)
+                    Response::Chi { tiles }
+                        if self.mode.allows_chi() && seat == source.next_in(self.mode) =>
+                    {
+                        (
+                            Meld::Chi {
+                                tiles: *tiles,
+                                called,
+                                from: source,
+                            },
+                            tiles,
+                        )
                     }
-                    Response::Pon { tiles } => (Meld::Pon { tiles: *tiles, called, from: source }, tiles),
+                    Response::Pon { tiles } => (
+                        Meld::Pon {
+                            tiles: *tiles,
+                            called,
+                            from: source,
+                        },
+                        tiles,
+                    ),
                     Response::Minkan { tiles } => {
                         self.require_kan_capacity()?;
-                        (Meld::Minkan { tiles: *tiles, called, from: source }, tiles)
+                        (
+                            Meld::Minkan {
+                                tiles: *tiles,
+                                called,
+                                from: source,
+                            },
+                            tiles,
+                        )
                     }
                     _ => return Err("invalid call or chi direction"),
                 };
-                meld.validate().map_err(|_| "locked call has invalid physical tiles")?;
+                meld.validate()
+                    .map_err(|_| "locked call has invalid physical tiles")?;
                 if !spent.iter().all(|tile| self.hands[seat].contains(*tile)) {
                     return Err("locked call spends a tile not held by the responder");
                 }
@@ -166,14 +220,20 @@ impl Table {
 
     /// Resolves using only recorded locks and table facts; unanswered seats never receive synthetic `Pass` entries.
     pub(super) fn resolution(&self, config: &GameConfig) -> Check<Resolution> {
-        let source = self.response_source().ok_or("resolution without a response window")?;
+        let source = self
+            .response_source()
+            .ok_or("resolution without a response window")?;
         let ordered = self.mode.opponents_in_order(source);
-        let claims: Vec<_> = ordered.into_iter()
-            .filter(|&s| matches!(self.locked[s], Some(Response::Ron))).collect();
+        let claims: Vec<_> = ordered
+            .into_iter()
+            .filter(|&s| matches!(self.locked[s], Some(Response::Ron)))
+            .collect();
         if !claims.is_empty() {
             if let [a, b, c] = claims.as_slice() {
                 if config.play.abortive_draw.triple_ron {
-                    return Ok(Resolution::Abort(AbortReason::TripleRon { claimants: [*a, *b, *c] }));
+                    return Ok(Resolution::Abort(AbortReason::TripleRon {
+                        claimants: [*a, *b, *c],
+                    }));
                 }
             }
             return Ok(Resolution::Ron(match config.play.ron {
@@ -181,18 +241,33 @@ impl Table {
                 RonClaims::Multiple => claims,
             }));
         }
-        let Turn::Offered(reference) = self.turn else { return Ok(Resolution::Continue) };
+        let Turn::Offered(reference) = self.turn else {
+            return Ok(Resolution::Continue);
+        };
         let abort = &config.play.abortive_draw;
-        let offered = self.rivers[source].as_slice()[reference.discard_index].tile.tile_type();
-        if abort.four_wind_discards && offered.suit() == Suit::Wind
+        let offered = self.rivers[source].as_slice()[reference.discard_index]
+            .tile
+            .tile_type();
+        if abort.four_wind_discards
+            && offered.suit() == Suit::Wind
             && self.melds.values().all(|m| m.is_empty())
             && self.kita.values().all(|k| k.is_empty())
-            && self.rivers.values().all(|r| matches!(r.as_slice(), [d] if d.tile.tile_type() == offered))
+            && self
+                .rivers
+                .values()
+                .all(|r| matches!(r.as_slice(), [d] if d.tile.tile_type() == offered))
         {
             return Ok(Resolution::Abort(AbortReason::FourWindDiscards));
         }
-        if abort.four_kans && self.last_draw_rinshan && self.kan_count() == 4
-            && self.melds.values().filter(|m| m.as_slice().iter().any(Meld::is_kan)).count() > 1
+        if abort.four_kans
+            && self.last_draw_rinshan
+            && self.kan_count() == 4
+            && self
+                .melds
+                .values()
+                .filter(|m| m.as_slice().iter().any(Meld::is_kan))
+                .count()
+                > 1
         {
             return Ok(Resolution::Abort(AbortReason::FourKans));
         }

@@ -16,9 +16,9 @@ use crate::rules::{GameConfig, RulesError};
 use tiles::TileCopyPool;
 
 mod apply;
+mod native;
 #[cfg(feature = "record")]
 mod observed;
-mod native;
 #[cfg(feature = "record")]
 mod projected;
 mod query;

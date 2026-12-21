@@ -15,9 +15,15 @@ use super::LogFingerprint;
 pub struct MessageId(u64);
 
 impl MessageId {
-    pub const fn new(value: u64) -> Self { Self(value) }
-    pub const fn raw(self) -> u64 { self.0 }
-    pub fn next(self) -> Option<Self> { self.0.checked_add(1).map(Self) }
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+    pub fn next(self) -> Option<Self> {
+        self.0.checked_add(1).map(Self)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -29,7 +35,10 @@ pub struct EngineLog {
 
 impl EngineLog {
     pub fn new(config: GameConfig) -> Self {
-        Self { config, events: Vec::new() }
+        Self {
+            config,
+            events: Vec::new(),
+        }
     }
 
     /// Iterates completed receive/process pairs in order, returning any complete unprocessed trailing message separately.
@@ -39,20 +48,50 @@ impl EngineLog {
     ) -> Result<Option<(MessageId, &'a GameMessage)>, LogError> {
         for (index, pair) in self.events.chunks(2).enumerate() {
             let expected = MessageId::new(index as u64 + 1);
-            let LogEntry::MessageReceived { message_id, message } = &pair[0] else {
-                return Err(LogError::invalid(Some(expected), "expected message_received"));
+            let LogEntry::MessageReceived {
+                message_id,
+                message,
+            } = &pair[0]
+            else {
+                return Err(LogError::invalid(
+                    Some(expected),
+                    "expected message_received",
+                ));
             };
             if *message_id != expected {
-                return Err(LogError::invalid(Some(expected), "non-contiguous received message_id"));
+                return Err(LogError::invalid(
+                    Some(expected),
+                    "non-contiguous received message_id",
+                ));
             }
-            let Some(processed) = pair.get(1) else { return Ok(Some((expected, message))) };
-            let LogEntry::MessageProcessed { message_id, status, changes, next } = processed else {
-                return Err(LogError::invalid(Some(expected), "expected message_processed"));
+            let Some(processed) = pair.get(1) else {
+                return Ok(Some((expected, message)));
+            };
+            let LogEntry::MessageProcessed {
+                message_id,
+                status,
+                changes,
+                next,
+            } = processed
+            else {
+                return Err(LogError::invalid(
+                    Some(expected),
+                    "expected message_processed",
+                ));
             };
             if *message_id != expected {
-                return Err(LogError::invalid(Some(expected), "processed message_id differs from receipt"));
+                return Err(LogError::invalid(
+                    Some(expected),
+                    "processed message_id differs from receipt",
+                ));
             }
-            visit(Batch { id: expected, message, status, changes, next })?;
+            visit(Batch {
+                id: expected,
+                message,
+                status,
+                changes,
+                next,
+            })?;
         }
         Ok(None)
     }
@@ -94,7 +133,10 @@ pub struct ArchivedLog {
 
 impl ArchivedLog {
     pub fn new(record: EngineLog, metadata: LogMetadata) -> Self {
-        Self { metadata, log: record }
+        Self {
+            metadata,
+            log: record,
+        }
     }
 
     fn validate_metadata(&self) -> Result<(), LogError> {
@@ -151,35 +193,70 @@ pub enum LogEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LogError {
-    UnsupportedFormatVersion { version: u32 },
-    Json { detail: String },
-    Jsonl { line: usize, detail: String },
+    UnsupportedFormatVersion {
+        version: u32,
+    },
+    Json {
+        detail: String,
+    },
+    Jsonl {
+        line: usize,
+        detail: String,
+    },
     MissingHeader,
-    DuplicateHeader { line: usize },
-    CorruptMiddle { line: usize, detail: String },
-    InvalidLog { message_id: Option<MessageId>, detail: String },
-    ReplayMismatch { message_id: MessageId, field: &'static str },
+    DuplicateHeader {
+        line: usize,
+    },
+    CorruptMiddle {
+        line: usize,
+        detail: String,
+    },
+    InvalidLog {
+        message_id: Option<MessageId>,
+        detail: String,
+    },
+    ReplayMismatch {
+        message_id: MessageId,
+        field: &'static str,
+    },
 }
 
 impl LogError {
     pub(super) fn invalid(id: Option<MessageId>, detail: impl Into<String>) -> Self {
-        Self::InvalidLog { message_id: id, detail: detail.into() }
+        Self::InvalidLog {
+            message_id: id,
+            detail: detail.into(),
+        }
     }
 }
 
 impl fmt::Display for LogError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnsupportedFormatVersion { version } => write!(f, "unsupported log format version {version}"),
+            Self::UnsupportedFormatVersion { version } => {
+                write!(f, "unsupported log format version {version}")
+            }
             Self::Json { detail } => write!(f, "engine log JSON: {detail}"),
             Self::Jsonl { line, detail } => write!(f, "engine log JSONL line {line}: {detail}"),
             Self::MissingHeader => f.write_str("the first JSONL line must be the record header"),
             Self::DuplicateHeader { line } => write!(f, "duplicate header on line {line}"),
-            Self::CorruptMiddle { line, detail } => write!(f, "corrupt non-final line {line}: {detail}"),
-            Self::InvalidLog { message_id: Some(id), detail } => write!(f, "message {}: {detail}", id.raw()),
-            Self::InvalidLog { message_id: None, detail } => write!(f, "invalid engine log: {detail}"),
+            Self::CorruptMiddle { line, detail } => {
+                write!(f, "corrupt non-final line {line}: {detail}")
+            }
+            Self::InvalidLog {
+                message_id: Some(id),
+                detail,
+            } => write!(f, "message {}: {detail}", id.raw()),
+            Self::InvalidLog {
+                message_id: None,
+                detail,
+            } => write!(f, "invalid engine log: {detail}"),
             Self::ReplayMismatch { message_id, field } => {
-                write!(f, "replay first differs at message {} in {field}", message_id.raw())
+                write!(
+                    f,
+                    "replay first differs at message {} in {field}",
+                    message_id.raw()
+                )
             }
         }
     }

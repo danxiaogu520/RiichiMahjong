@@ -182,7 +182,9 @@ impl EventTracker {
         if seat == offer.seat || !self.mode().contains_seat(seat) {
             return TrackedResponse::NotApplicable;
         }
-        if round.submitted[seat]{return TrackedResponse::NotApplicable;}
+        if round.submitted[seat] {
+            return TrackedResponse::NotApplicable;
+        }
         if let Some((window_id, response)) = &round.locks[seat] {
             return TrackedResponse::Locked {
                 window_id: *window_id,
