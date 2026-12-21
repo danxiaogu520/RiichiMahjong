@@ -1,4 +1,5 @@
 mod defense;
+mod value;
 use super::EfficiencyBot;
 use crate::core::{Action, Tile};
 use crate::engine::{Choice, LegalOptions, PlayerView};
@@ -10,6 +11,8 @@ pub struct StrategyConfig {
     pub riichi: bool,
     /// Extract North only when the policy would otherwise discard that copy.
     pub kita: bool,
+    /// Re-evaluate tenpai discards for furiten, yaku and base points.
+    pub hand_value: bool,
     /// Prioritize common genbutsu at two shanten or worse against riichi.
     pub defense: bool,
 }
@@ -18,6 +21,7 @@ impl Default for StrategyConfig {
         Self {
             riichi: true,
             kita: true,
+            hand_value: true,
             defense: true,
         }
     }
@@ -38,23 +42,28 @@ impl StrategyBot {
         let baseline = EfficiencyBot.choose(view)?;
         match (&view.options, &baseline) {
             (LegalOptions::Actions(actions), Choice::Action(Action::Discard(tile))) => {
-                let discard = *tile;
+                let (discard, riichi) = self
+                    .config
+                    .hand_value
+                    .then(|| value::best(view, actions, *tile, self.config.riichi))
+                    .flatten()
+                    .unwrap_or((*tile, self.config.riichi));
                 if self.config.defense {
                     if let Some(safe) = defense::defend(view, actions, discard, 2) {
                         return Some(Choice::Action(Action::Discard(safe)));
                     }
                 }
-                Some(Choice::Action(self.declare(actions, discard)))
+                Some(Choice::Action(self.declare(actions, discard, riichi)))
             }
             _ => Some(baseline),
         }
     }
 
-    fn declare(&self, actions: &[Action], discard: Tile) -> Action {
+    fn declare(&self, actions: &[Action], discard: Tile, riichi: bool) -> Action {
         if self.config.kita && actions.contains(&Action::Kita(discard)) {
             return Action::Kita(discard);
         }
-        if self.config.riichi && actions.contains(&Action::Riichi(discard)) {
+        if riichi && actions.contains(&Action::Riichi(discard)) {
             return Action::Riichi(discard);
         }
         Action::Discard(discard)

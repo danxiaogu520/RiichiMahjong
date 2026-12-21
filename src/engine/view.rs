@@ -86,6 +86,15 @@ impl PlayerView {
     /// opponents' hands, the live wall or the dead wall. Excluded types are zero.
     /// Reuse this array for every candidate discard, since the discard stays visible.
     pub fn remaining_invisible(&self) -> Option<[u8; 34]> {
+        Some(self.visible_set()?.remaining(self.config.mode.tile_set()))
+    }
+
+    pub(crate) fn unseen_tiles(&self) -> Option<Vec<Tile>> {
+        let seen = self.visible_set()?;
+        Some(self.config.mode.tile_set().tiles().filter(|&t| !seen.contains(t)).collect())
+    }
+
+    fn visible_set(&self) -> Option<VisibleTiles> {
         let round = self.round.as_ref()?;
         let mut seen = VisibleTiles::new();
         for (seat, player) in round.players.iter() {
@@ -117,7 +126,7 @@ impl PlayerView {
             | VisibleTurn::Kita { tile, .. } => seen.mark(tile),
             _ => {}
         }
-        Some(seen.remaining(self.config.mode.tile_set()))
+        Some(seen)
     }
 
     /// Analyze the observer's complete hand on their action turn, including the draw.

@@ -1,0 +1,185 @@
+use crate::algorithm::{agari_base_points, AgariContext, AgariMethod, AgariRiichi, TileCounts};
+use crate::core::{Action, Hand, Melds, Tile};
+use crate::engine::{retained_waits, PlayerView};
+
+/// Physical copies are evaluated separately so an unseen red five can score differently.
+#[derive(Default, Debug)]
+pub(super) struct Value {
+    pub ron: u32,
+    pub tsumo: u32,
+    pub ron_sum: u64,
+    tsumo_sum: u64,
+}
+
+impl Value {
+    pub fn quality(&self) -> u64 {
+        // An opportunity has a fixed speed component and a hand-value component.
+        // No assumptions about hidden ura or the likelihood of a particular discard.
+        1000 * u64::from(self.ron + self.tsumo) + self.ron_sum + self.tsumo_sum
+    }
+    pub fn average_ron(&self) -> u64 {
+        self.ron_sum.checked_div(u64::from(self.ron)).unwrap_or(0)
+    }
+}
+
+pub(super) fn evaluate(
+    v: &PlayerView,
+    hand: &Hand,
+    melds: &Melds,
+    cut: Tile,
+    declare: bool,
+    unseen: &[Tile],
+) -> Option<Value> {
+    let r = v.round.as_ref()?;
+    let p = r.players.get(v.observer)?;
+    let waits = retained_waits(
+        &TileCounts::from_hand(hand)?,
+        melds,
+        &p.kita,
+        v.config.play.tenpai_tiles,
+        v.config.mode.tile_set(),
+    );
+    let furiten = waits.contains(cut.tile_type())
+        || p.discards
+            .as_slice()
+            .iter()
+            .any(|d| waits.contains(d.tile.tile_type()))
+        || r.furiten.is_some_and(|f| f.riichi);
+    let mut ctx = AgariContext {
+        mode: v.config.mode,
+        round_wind: r.round_wind,
+        seat_wind: v.observer.seat_wind_in(r.dealer, v.config.mode),
+        method: AgariMethod::Tsumo,
+        riichi: if declare {
+            AgariRiichi::Normal { ippatsu: false }
+        } else {
+            p.riichi.into()
+        },
+        kita: p.kita.as_slice().to_vec(),
+        dora_indicators: r.dora_indicators.clone(),
+        ura_indicators: vec![],
+    };
+    let mut result = Value::default();
+    for &tile in unseen.iter().filter(|t| waits.contains(t.tile_type())) {
+        ctx.method = AgariMethod::Tsumo;
+        if let Ok(base) = agari_base_points(hand, melds, tile, &ctx, &v.config.agari) {
+            result.tsumo += 1;
+            result.tsumo_sum += u64::from(base);
+        }
+        if !furiten {
+            ctx.method = AgariMethod::Ron;
+            if let Ok(base) = agari_base_points(hand, melds, tile, &ctx, &v.config.agari) {
+                result.ron += 1;
+                result.ron_sum += u64::from(base);
+            }
+        }
+    }
+    Some(result)
+}
+
+pub(super) fn best(
+    v: &PlayerView,
+    actions: &[Action],
+    baseline: Tile,
+    riichi: bool,
+) -> Option<(Tile, bool)> {
+    let r = v.round.as_ref()?;
+    let p = r.players.get(v.observer)?;
+    if p.riichi.is_active() {
+        return None;
+    }
+    let analysis = v.discard_analysis()?;
+    if analysis.after_discard(baseline.tile_type())?.shanten() != 0 {
+        return None;
+    }
+    let unseen = v.unseen_tiles()?;
+    let mut hand = r.hand.clone()?;
+    if let Some(t) = r.drawn {
+        hand.insert(t).ok()?
+    }
+    let mut best = None;
+    for action in actions {
+        let Action::Discard(tile) = *action else {
+            continue;
+        };
+        if analysis.after_discard(tile.tile_type())?.shanten() != 0 {
+            continue;
+        }
+        hand.remove(tile).ok()?;
+        let dama = evaluate(v, &hand, &p.melds, tile, false, &unseen)?;
+        let can_declare = riichi && actions.contains(&Action::Riichi(tile));
+        // Keep a guaranteed mangan in dama when every live wait has yaku.
+        let mut declare =
+            can_declare && !(dama.ron > 0 && dama.ron == dama.tsumo && dama.average_ron() >= 2000);
+        let value = if declare {
+            evaluate(v, &hand, &p.melds, tile, true, &unseen)?
+        } else {
+            dama
+        };
+        hand.insert(tile).ok()?;
+        declare &= value.ron > 0;
+        let key = (
+            value.ron > 0,
+            value.quality(),
+            !v.config.agari.is_aka(tile),
+            tile == baseline,
+        );
+        if best.as_ref().is_none_or(|(k, _)| key > *k) {
+            best = Some((key, (tile, declare)))
+        }
+    }
+    best.map(|(_, decision)| decision)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{tests::turn, StrategyBot};
+    use super::*;
+    use crate::core::{Discard, DiscardKind, GameMode, Seat, TileType};
+    use crate::engine::Choice;
+
+    #[test]
+    fn own_river_blocks_all_ron_on_a_multi_wait() {
+        let mut v = turn(GameMode::FourPlayer, "123m456p789s1122z", TileType::WEST);
+        let hand: Hand = "123m456p789s1122z".parse().unwrap();
+        let cut = TileType::WEST.with_copy(0).unwrap();
+        let score = |v: &PlayerView| {
+            evaluate(
+                v,
+                &hand,
+                &Melds::default(),
+                cut,
+                true,
+                &v.unseen_tiles().unwrap(),
+            )
+            .unwrap()
+        };
+        assert_eq!(score(&v).ron, 4);
+        v.round.as_mut().unwrap().players[Seat::EAST]
+            .discards
+            .push(Discard {
+                tile: TileType::EAST.with_copy(2).unwrap(),
+                kind: DiscardKind::Tedashi,
+                called_by: None,
+            })
+            .unwrap();
+        assert_eq!(score(&v).ron, 0);
+        assert_eq!(score(&v).tsumo, 3);
+        assert_eq!(
+            StrategyBot::default().choose(&v),
+            Some(Choice::Action(Action::Discard(cut)))
+        );
+    }
+    #[test]
+    fn a_no_yaku_wait_needs_riichi_to_ron() {
+        let v = turn(GameMode::FourPlayer, "123m456p789s1122z", TileType::WEST);
+        let hand: Hand = "123m456p789s1122z".parse().unwrap();
+        let cut = TileType::WEST.with_copy(0).unwrap();
+        let unseen = v.unseen_tiles().unwrap();
+        let plain = evaluate(&v, &hand, &Melds::default(), cut, false, &unseen).unwrap();
+        assert_eq!(plain.ron, 2);
+        let declared = evaluate(&v, &hand, &Melds::default(), cut, true, &unseen).unwrap();
+        assert_eq!(declared.ron, 4);
+        assert!(declared.ron_sum > plain.ron_sum);
+    }
+}

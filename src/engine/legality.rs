@@ -27,7 +27,7 @@ fn available_wait(
     usize::from(counts.get(kind)) + exposed < 4
 }
 
-pub(super) fn retained_waits(
+pub(crate) fn retained_waits(
     counts: &TileCounts,
     melds: &Melds,
     kita: &KitaTiles,
