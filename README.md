@@ -54,6 +54,25 @@ only the dependency version needs to change.
 | `runner` | No | `runner` (Tokio actor driver, `LogStore` / `LogWriter`, seat streams) | `record`, `tokio` (`rt`, `sync`) |
 | `full` | No | All optional features (`record`, `import`, `runner`) | All |
 
+## Runnable examples
+
+Run these from the repository root. The replay examples embed the
+[anonymized fixtures](tests/fixtures/replay/README.md). No extra data
+or server is required. See [architecture](ARCHITECTURE.md) for how
+the engine, records, seat views and runner fit together.
+
+```sh
+cargo run --locked --no-default-features --example calculate_score
+cargo run --locked --no-default-features --example analyze_discard
+cargo run --locked --no-default-features --example play_game
+cargo run --locked --no-default-features --example bot_match
+cargo run --locked --features import --example replay_tenhou
+cargo run --locked --features import --example player_view
+cargo run --locked --features import --example audit_replay
+cargo run --locked --features record --example recover_game
+cargo run --locked --features runner --example run_runner
+```
+
 ## Quick Start
 
 ### Shanten, Ukeire & Discard Analysis

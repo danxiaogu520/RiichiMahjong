@@ -65,3 +65,23 @@ required-features = ["import"]
 [[test]]
 name = "replay_tracking"
 required-features = ["import"]
+
+[[example]]
+name = "replay_tenhou"
+required-features = ["import"]
+
+[[example]]
+name = "player_view"
+required-features = ["import"]
+
+[[example]]
+name = "audit_replay"
+required-features = ["import"]
+
+[[example]]
+name = "recover_game"
+required-features = ["record"]
+
+[[example]]
+name = "run_runner"
+required-features = ["runner"]

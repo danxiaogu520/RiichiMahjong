@@ -1,0 +1,22 @@
+name: Run examples
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  examples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup default stable
+      - name: Run offline examples
+        run: |
+          cargo run --locked --no-default-features --example calculate_score
+          cargo run --locked --no-default-features --example analyze_discard
+          cargo run --locked --no-default-features --example play_game
+          cargo run --locked --no-default-features --example bot_match
+          cargo run --locked --features import --example replay_tenhou
+          cargo run --locked --features import --example player_view
+          cargo run --locked --features import --example audit_replay
+          cargo run --locked --features record --example recover_game
+          cargo run --locked --features runner --example run_runner
