@@ -537,3 +537,45 @@ fn every_live_seat_can_replay_the_same_timeline() {
         }
     }
 }
+
+#[cfg(feature = "import")]
+#[test]
+fn seek_matches_streaming_across_seats_and_rejects_invalid_suffixes() {
+    use riichi_mahjong::{import, record::Event};
+
+    let mut game =
+        import::parse(include_bytes!("fixtures/replay/tenhou-three-player.xml")).unwrap();
+    for &seat in game.config.mode.seats() {
+        let mut stream = EventTracker::for_seat(game.config.clone(), seat).unwrap();
+        for (i, event) in game.events.iter().enumerate() {
+            stream.apply_observation(event).unwrap();
+            if i % 37 == 0 || matches!(event, Event::RoundEnded | Event::GameEnded) {
+                assert_eq!(
+                    game.view_at(i + 1, seat).unwrap(),
+                    stream.view_for(seat).unwrap()
+                );
+            }
+        }
+    }
+
+    // North cannot draw in a three-player game. A seek must reject this
+    // event only when it is inside the requested prefix.
+    game.events.truncate(2);
+    let mut stream = EventTracker::for_seat(game.config.clone(), Seat::EAST).unwrap();
+    for event in &game.events {
+        stream.apply_observation(event).unwrap();
+    }
+    let before = stream.view_for(Seat::EAST).unwrap();
+    let invalid = Event::Draw {
+        seat: Seat::NORTH,
+        tile: None,
+    };
+    let error = stream.apply_observation(&invalid).unwrap_err();
+    game.events.push(invalid);
+    assert_eq!(
+        game.view_for(Seat::EAST).unwrap_err().to_string(),
+        error.to_string()
+    );
+    assert_eq!(stream.view_for(Seat::EAST).unwrap(), before);
+    assert_eq!(game.view_at(2, Seat::EAST).unwrap(), before);
+}

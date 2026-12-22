@@ -102,10 +102,7 @@ impl Record {
             .events
             .get(..count)
             .ok_or_else(|| RecordError::invalid("position beyond record"))?;
-        let mut tracker = EventTracker::for_seat(self.config.clone(), seat)?;
-        for event in events {
-            tracker.apply_observation(event)?;
-        }
+        let tracker = EventTracker::for_seat(self.config.clone(), seat)?.replay_prefix(events)?;
         let mut view = tracker.view_for(seat)?;
         if matches!(events.last(), Some(Event::GameEnded)) {
             if let Some(result) = &self.result {

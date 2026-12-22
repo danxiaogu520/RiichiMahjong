@@ -22,6 +22,7 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Changed
 
+- Speed up `Record::view_at` and `view_for` by avoiding per-event rollback copies during one-shot playback.
 - `EfficiencyBot` now breaks shanten ties by unseen effective copies, then
   prefers keeping red fives. Its choices can change for the same input view.
 
