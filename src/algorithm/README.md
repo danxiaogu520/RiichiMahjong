@@ -11,6 +11,7 @@ The concealed hand refers to tiles currently held in hand; melds (including clos
 | Function | Inputs | Returns |
 |---|---|---|
 | `shanten` | `TileCounts` of a `3n+1` or `3n+2` concealed hand, `TileSet` | `i8`. `-1` indicates a complete hand; `0` indicates tenpai. |
+| `shanten_breakdown` | Same as `shanten` | `Option<ShantenBreakdown>` with independent standard, Chiitoitsu and Kokushi values. Invalid hand sizes and excluded tiles return `None`. |
 | `waits` | `TileCounts` of a `3n+1` concealed hand | `[Option<WaitInfo>; 34]`, listing all wait kinds for each winning tile type. |
 | `ukeire` | `TileCounts` of a `3n+1` concealed hand, `TileSet` | `[bool; 34]`, marking draws that strictly lower shanten (`TileSet::ThreePlayer` never marks `2m..=8m`). |
 | `improvements` | `TileCounts` of a `3n+1` concealed hand, `TileSet` | `[bool; 34]`, marking draws that can improve theoretical ukeire (`TileSet::ThreePlayer` never marks `2m..=8m`). |
@@ -45,7 +46,23 @@ For a valid 3-player hand (containing no `2m..=8m`), tenpai detection is equival
 1. The post-discard shanten equals the original hand's shanten.
 2. Recomputed on the post-discard concealed hand, the theoretical ukeire count strictly increases.
 
-This applies equally at `0`-shanten (tenpai), where theoretical winning-tile counts are compared—for example, changing a tanki wait into a ryanmen wait with more winning copies counts as an improvement. Both `ukeire` and `improvements` return only draw flags. When `engine` needs actual improvements based on visible remaining tiles, it re-compares candidate discards from the observing seat's perspective.
+At tenpai the same comparison uses theoretical winning copies. A tanki wait changing to a wider ryanmen wait is one example.
+
+### 1.3 Per-pattern queries
+
+Both analysis types expose `shanten_breakdown()`. The `standard` field always applies. The `chiitoitsu` and `kokushi` fields are `Some` only with 13 or 14 concealed tiles. Each value uses the usual -1 for completion and 0 for tenpai. The minimum across applicable patterns equals `shanten()`.
+
+Use `breakdown.for_pattern(pattern)` and `draw.ukeire_mask_for(pattern)` for a specific `HandPattern`. An inapplicable pattern gives `None` and an empty mask. `HandPattern::Any` measures progress against the overall minimum. A draw can bring a more distant pattern closer while leaving that minimum unchanged.
+
+### 1.4 Unseen improvements and discard reports
+
+Use the same unseen counts as for `remaining_ukeire`. The algorithm caps each count at the copies outside the original hand and ignores excluded tile types. As with any unseen count, these copies may include opponents' hands and the dead wall.
+
+- `DrawAnalysis::remaining_improvements_mask(&unseen)` considers every available draw outside the effective set. A qualifying discard preserves shanten and strictly increases unseen effective copies. The drawn copy is deducted and the discarded copy stays visible. With `123m5p`, one unseen 5p and four unseen 6p, drawing 6p and cutting 5p improves the wait from one to three unseen copies. The theoretical count stays at three.
+- `DrawAnalysis::improvement_paths(&unseen)` lists every qualifying draw and discard pair in ascending draw then discard order. Each `Improvement` reports the resulting non-exhausted effective types, their total copies and the gain over the original hand.
+- `DiscardAnalysis::discard_reports(&unseen)` lazily yields a `DiscardReport` per distinct held type in index order. Each row includes the post-discard breakdown, unseen effective and improving types and both copy totals. Each draw type contributes its copies once even when several discards work. Use `discards()` for queries that can skip improvement search.
+
+These queries merge red and ordinary fives and evaluate shape only. Applications use the engine's legal actions to filter discards and must account for yaku and furiten separately.
 
 ## 2. Internal Submodules
 

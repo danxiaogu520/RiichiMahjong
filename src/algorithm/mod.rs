@@ -3,6 +3,8 @@
 //! Pure-hand analysis ([`shanten`], [`waits`], [`ukeire`], [`improvements`], [`DrawAnalysis`],
 //! [`DiscardAnalysis`]) operates on concealed [`TileCounts`] for both 4-player ([`crate::core::TileSet::FourPlayer`])
 //! and 3-player ([`crate::core::TileSet::ThreePlayer`]) tile sets, backed by a compile-time lookup table.
+//! [`shanten_breakdown`] separates hand patterns. [`DiscardAnalysis::discard_reports`] and
+//! [`DrawAnalysis::improvement_paths`] compare exchanges using caller-supplied unseen counts.
 //! Winning-hand evaluation ([`agari_info`], [`can_agari`], [`agari_base_points`]) computes yaku,
 //! yakuman, dora, fu, and base points under configurable [`crate::rules::AgariRules`].
 
@@ -25,7 +27,8 @@ pub(crate) use evaluation::{can_agari_view, ron_agari_view};
 pub use fu::{FixedFuReason, FuItem, FuReason, FuResult};
 pub use mask::{TileMask, TileMaskIter};
 pub use shanten::{
-    improvements, improvements_mask, shanten, ukeire, ukeire_mask, DiscardAnalysis, DrawAnalysis,
+    improvements, improvements_mask, shanten, shanten_breakdown, ukeire, ukeire_mask,
+    DiscardAnalysis, DiscardReport, DrawAnalysis, HandPattern, Improvement, ShantenBreakdown,
 };
 pub use shape::{
     decompose_hand, wait_mask, waits, AgariCandidate, AgariShape, AgariTilePlacement, ClosedGroup,

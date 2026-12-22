@@ -1,3 +1,9 @@
+mod breakdown;
+mod efficiency;
+
+pub use breakdown::{shanten_breakdown, HandPattern, ShantenBreakdown};
+pub use efficiency::{DiscardReport, Improvement};
+
 use std::sync::OnceLock;
 
 use super::shape::tenpai_wait_mask;
@@ -216,10 +222,18 @@ impl Special {
     }
 
     #[inline(always)]
+    fn chiitoitsu(self) -> i8 {
+        6 - self.pairs + (7 - self.distinct).max(0)
+    }
+
+    #[inline(always)]
+    fn kokushi(self) -> i8 {
+        13 - self.orphans - i8::from(self.orphan_pairs != 0)
+    }
+
+    #[inline(always)]
     fn distance(self) -> u8 {
-        let seven = 7 - self.pairs + (7 - self.distinct).max(0);
-        let thirteen = 14 - self.orphans - i8::from(self.orphan_pairs != 0);
-        seven.min(thirteen) as u8
+        (self.chiitoitsu().min(self.kokushi()) + 1) as u8
     }
 }
 
@@ -338,12 +352,17 @@ impl Prepared {
     }
 
     #[inline(always)]
-    fn distance(&self) -> u8 {
-        let standard = standard_distance_from_keys(
+    fn standard_distance(&self) -> u8 {
+        standard_distance_from_keys(
             usize::from(self.numbers),
             usize::from(self.nonseq),
             self.groups,
-        );
+        )
+    }
+
+    #[inline(always)]
+    fn distance(&self) -> u8 {
+        let standard = self.standard_distance();
         self.special
             .map_or(standard, |s| standard.min(s.distance()))
     }
@@ -442,7 +461,15 @@ impl Prepared {
 
     #[inline(always)]
     fn distance_with_in<const SANMA: bool>(&self, change: Replacement) -> u8 {
-        let standard = if !SANMA {
+        let standard = self.standard_distance_with_in::<SANMA>(change);
+        change
+            .special
+            .map_or(standard, |s| standard.min(s.distance()))
+    }
+
+    #[inline(always)]
+    fn standard_distance_with_in<const SANMA: bool>(&self, change: Replacement) -> u8 {
+        if !SANMA {
             if change.suit == 3 {
                 standard_distance_from_keys(
                     usize::from(self.numbers),
@@ -477,10 +504,7 @@ impl Prepared {
                     standard_distance_from_keys(usize::from(self.numbers), nonseq, self.groups)
                 }
             }
-        };
-        change
-            .special
-            .map_or(standard, |s| standard.min(s.distance()))
+        }
     }
 
     #[inline(always)]
@@ -665,7 +689,20 @@ impl DrawAnalysis {
         }
 
         let mut result = TileMask::EMPTY;
-        for discard in tile_set.tile_types() {
+        self.visit_swaps(remaining, |draw, _, after, mask| {
+            copies(after, mask) > baseline && result.insert(draw)
+        });
+        result
+    }
+
+    // Each candidate draw must be addable and ineffective. A true return
+    // skips later discards for that draw when only a mask is needed.
+    fn visit_swaps(
+        &self,
+        mut remaining: TileMask,
+        mut visit: impl FnMut(TileType, TileType, &TileCounts, TileMask) -> bool,
+    ) {
+        for discard in self.tile_set().tile_types() {
             if remaining.is_empty() {
                 break;
             }
@@ -690,13 +727,11 @@ impl DrawAnalysis {
                 } else {
                     sub.replaced(after, change).improving_draws(self.distance)
                 };
-                if copies(&after, mask) > baseline {
-                    result.insert(draw);
+                if visit(draw, discard, &after, mask) {
                     remaining.remove(draw);
                 }
             }
         }
-        result
     }
 }
 
@@ -876,7 +911,11 @@ pub(super) mod reference {
         })
     }
 
-    fn standard_shanten(counts: &TileCounts, group_count: usize, tile_set: TileSet) -> i8 {
+    pub(crate) fn standard_shanten(
+        counts: &TileCounts,
+        group_count: usize,
+        tile_set: TileSet,
+    ) -> i8 {
         let counts = counts.as_array();
         let man = match tile_set {
             TileSet::FourPlayer => suit_row(&counts[..9]),
@@ -914,7 +953,7 @@ pub(super) mod reference {
         best[group_count][1] as i8 - 1
     }
 
-    fn special_shanten(counts: &TileCounts) -> i8 {
+    pub(crate) fn special_shanten(counts: &TileCounts) -> (i8, i8) {
         let mut distinct = 0i8;
         let mut pairs = 0i8;
         let mut orphans = 0i8;
@@ -936,7 +975,7 @@ pub(super) mod reference {
 
         let chiitoitsu = 6 - pairs + (7 - distinct).max(0);
         let kokushi = 13 - orphans - i8::from(orphan_pair);
-        chiitoitsu.min(kokushi)
+        (chiitoitsu, kokushi)
     }
 
     /// Computes the shanten number for a `3n + 1` or `3n + 2` concealed hand (`n` in `0..=4`) under `tile_set`.
@@ -949,7 +988,8 @@ pub(super) mod reference {
         let groups = usize::from(total / 3);
         let standard = standard_shanten(counts, groups, tile_set);
         if groups == 4 && standard != -1 {
-            standard.min(special_shanten(counts))
+            let (seven, thirteen) = special_shanten(counts);
+            standard.min(seven).min(thirteen)
         } else {
             standard
         }

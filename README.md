@@ -104,6 +104,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+### Comparing hand patterns and discard paths
+
+`shanten_breakdown` and both analysis types expose standard, seven-pairs
+and thirteen-orphans shanten. Use `DrawAnalysis::ukeire_mask_for` to
+follow a specific pattern even when a different pattern is closer.
+
+```rust
+use riichi_mahjong::algorithm::{DiscardAnalysis, DrawAnalysis, HandPattern};
+use riichi_mahjong::core::{TileSet, TileType};
+
+let set = TileSet::FourPlayer;
+let mixed = DrawAnalysis::new(&"1122334455667m".parse().unwrap(), set).unwrap();
+assert_eq!(mixed.shanten_breakdown().standard, 0);
+assert_eq!(mixed.shanten_breakdown().chiitoitsu, Some(0));
+assert_eq!(mixed.ukeire_mask_for(HandPattern::Chiitoitsu).len(), 1);
+
+// Two discarded 5p are visible. One 5p and all four 6p are unseen.
+let hand = DiscardAnalysis::new(&"123m5p123789s1222z".parse().unwrap(), set).unwrap();
+let mut unseen = hand.counts().as_array().map(|held| 4 - held);
+unseen[TileType::PIN_5.index()] = 1;
+let east = hand.discard_reports(&unseen).find(|r| r.discard == TileType::EAST).unwrap();
+assert_eq!(east.ukeire_count, 1);
+assert!(east.improvements.contains(TileType::PIN_6));
+let child = hand.after_discard(east.discard).unwrap();
+let paths = child.improvement_paths(&unseen);
+let swap = paths.iter().find(|p| p.draw == TileType::PIN_6 && p.discard == TileType::PIN_5).unwrap();
+assert_eq!((swap.remaining_count, swap.gain), (3, 2));
+```
+
+`discard_reports` evaluates one row at a time. The masks and counts cover
+types and copies still unseen. Multiple improving discards for the same
+draw count once. See [analyze_discard](examples/analyze_discard.rs) for a
+full hand and [the algorithm guide](src/algorithm/README.md) for semantics.
+
 ### Ukeire from a player's seat
 
 Use the same unseen counts for every candidate. Moving a tile from the hand to the river keeps it visible. Unseen tiles can also be in opponents' hands or the dead wall, so the count is an upper bound on copies in the live wall.
