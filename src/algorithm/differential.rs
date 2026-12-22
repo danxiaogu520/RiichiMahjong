@@ -61,6 +61,16 @@ fn check_shapes(counts: &TileCounts) {
     }
 }
 
+fn reference_breakdown(counts: &TileCounts, tile_set: TileSet) -> ShantenBreakdown {
+    let groups = usize::from(counts.total() / 3);
+    let special = (groups == 4).then(|| distance_ref::special_shanten(counts));
+    ShantenBreakdown {
+        standard: distance_ref::standard_shanten(counts, groups, tile_set),
+        chiitoitsu: special.map(|s| s.0),
+        kokushi: special.map(|s| s.1),
+    }
+}
+
 fn check_draw(counts: &TileCounts, tile_set: TileSet) {
     let expected = distance_ref::shanten(counts, tile_set);
     let uke = distance_ref::ukeire(counts, tile_set);
@@ -71,6 +81,28 @@ fn check_draw(counts: &TileCounts, tile_set: TileSet) {
     assert_eq!(a.counts(), counts);
     assert_eq!(a.tile_set(), tile_set);
     assert_eq!(a.shanten(), expected);
+    let breakdown = reference_breakdown(counts, tile_set);
+    assert_eq!(a.shanten_breakdown(), breakdown);
+    assert_eq!(shanten_breakdown(counts, tile_set), Some(breakdown));
+    assert_eq!(breakdown.minimum(), expected);
+    assert_eq!(a.ukeire_mask_for(HandPattern::Any), a.ukeire_mask());
+    for pattern in [
+        HandPattern::Standard,
+        HandPattern::Chiitoitsu,
+        HandPattern::Kokushi,
+    ] {
+        let mut mask = TileMask::EMPTY;
+        for draw in tile_set.tile_types() {
+            let mut next = *counts;
+            if next.add(draw).is_some()
+                && reference_breakdown(&next, tile_set).for_pattern(pattern)
+                    < breakdown.for_pattern(pattern)
+            {
+                mask.insert(draw);
+            }
+        }
+        assert_eq!(a.ukeire_mask_for(pattern), mask, "{counts} {pattern:?}");
+    }
     assert_eq!(shanten(counts, tile_set), expected);
     assert_eq!(a.theoretical_ukeire_count(), n);
     assert_eq!(a.ukeire_mask().to_bool_array(), uke);
@@ -90,6 +122,12 @@ fn check_discard(counts: &TileCounts, tile_set: TileSet) {
     assert_eq!(a.tile_set(), tile_set);
     assert_eq!(a.shanten(), distance_ref::shanten(counts, tile_set));
     assert_eq!(shanten(counts, tile_set), a.shanten());
+    assert_eq!(a.shanten_breakdown(), reference_breakdown(counts, tile_set));
+    assert_eq!(
+        shanten_breakdown(counts, tile_set),
+        Some(a.shanten_breakdown())
+    );
+    assert_eq!(a.shanten_breakdown().minimum(), a.shanten());
     assert!(ukeire_mask(counts, tile_set).is_empty());
     assert!(improvements_mask(counts, tile_set).is_empty());
     check_shapes(counts);
@@ -105,6 +143,10 @@ fn check_discard(counts: &TileCounts, tile_set: TileSet) {
         after.remove(kind).unwrap();
         let direct = a.after_discard(kind).unwrap();
         assert_eq!(child.counts(), &after);
+        assert_eq!(
+            child.shanten_breakdown(),
+            reference_breakdown(&after, tile_set)
+        );
         assert_eq!(direct.counts(), &after);
         assert_eq!(child.shanten(), distance_ref::shanten(&after, tile_set));
         let expected = distance_ref::ukeire(&after, tile_set);
@@ -136,6 +178,7 @@ fn check_discard(counts: &TileCounts, tile_set: TileSet) {
 
 #[test]
 fn boundary_special_ambiguous_and_improvement_cases() {
+    assert_eq!(shanten_breakdown(&hand("2m"), TileSet::ThreePlayer), None);
     for notation in [
         "1m",
         "7z",
@@ -197,6 +240,7 @@ fn boundary_special_ambiguous_and_improvement_cases() {
         assert!(DrawAnalysis::new(&counts, TileSet::FourPlayer).is_none());
         assert!(DiscardAnalysis::new(&counts, TileSet::FourPlayer).is_none());
         assert_eq!(shanten(&counts, TileSet::FourPlayer), i8::MAX);
+        assert_eq!(shanten_breakdown(&counts, TileSet::FourPlayer), None);
         assert!(ukeire_mask(&counts, TileSet::FourPlayer).is_empty());
         assert!(improvements_mask(&counts, TileSet::FourPlayer).is_empty());
         check_shapes(&counts);
@@ -225,6 +269,104 @@ fn seeded_draws_discards_and_short_open_hands() {
             for _ in 0..12 {
                 check_draw(&random_hand(&mut seed, length, tile_set), tile_set);
                 check_discard(&random_hand(&mut seed, length + 1, tile_set), tile_set);
+            }
+        }
+    }
+}
+
+// Independent draw-first enumeration using the reference DP and an explicit
+// copy removal. The optimized search visits discards first.
+fn reference_remaining(
+    counts: &TileCounts,
+    tile_set: TileSet,
+    unseen: &[u8; 34],
+) -> (TileMask, u16) {
+    let mut mask = TileMask::EMPTY;
+    let mut total = 0;
+    let effective = distance_ref::ukeire(counts, tile_set);
+    for kind in tile_set.tile_types() {
+        if effective[kind.index()] && unseen[kind.index()] > 0 {
+            mask.insert(kind);
+            total += u16::from(unseen[kind.index()]);
+        }
+    }
+    (mask, total)
+}
+
+fn reference_paths(counts: &TileCounts, tile_set: TileSet, unseen: &[u8; 34]) -> Vec<Improvement> {
+    let before = distance_ref::shanten(counts, tile_set);
+    let (effective, baseline) = reference_remaining(counts, tile_set, unseen);
+    let mut paths = Vec::new();
+    for draw in tile_set.tile_types() {
+        if unseen[draw.index()] == 0 || effective.contains(draw) {
+            continue;
+        }
+        let mut pool = *unseen;
+        pool[draw.index()] -= 1;
+        let mut drawn = *counts;
+        drawn.add(draw).unwrap();
+        for discard in tile_set.tile_types() {
+            let mut after = drawn;
+            if after.remove(discard).is_none() || distance_ref::shanten(&after, tile_set) != before
+            {
+                continue;
+            }
+            let (ukeire, remaining_count) = reference_remaining(&after, tile_set, &pool);
+            if remaining_count > baseline {
+                paths.push(Improvement {
+                    draw,
+                    discard,
+                    ukeire,
+                    remaining_count,
+                    gain: remaining_count - baseline,
+                });
+            }
+        }
+    }
+    paths
+}
+
+#[test]
+fn unseen_paths_and_discard_reports_match_draw_first_search() {
+    let mut seed = 0x6472_6177_7061_7468;
+    for tile_set in [TileSet::FourPlayer, TileSet::ThreePlayer] {
+        for length in [2, 5, 8, 11, 14] {
+            let counts = random_hand(&mut seed, length, tile_set);
+            let mut unseen = [0; 34];
+            for kind in tile_set.tile_types() {
+                let visible = (kind.index() + length) % 5;
+                unseen[kind.index()] = (4 - counts.get(kind)).saturating_sub(visible as u8);
+            }
+            let analysis = DiscardAnalysis::new(&counts, tile_set).unwrap();
+            let rows: Vec<_> = analysis.discard_reports(&unseen).collect();
+            assert_eq!(rows.len(), analysis.discards().count());
+            for (row, (discard, child)) in rows.iter().zip(analysis.discards()) {
+                let paths = reference_paths(child.counts(), tile_set, &unseen);
+                assert_eq!(
+                    child.improvement_paths(&unseen),
+                    paths,
+                    "{counts} - {discard}"
+                );
+                let mut improvements = TileMask::EMPTY;
+                for path in paths {
+                    improvements.insert(path.draw);
+                }
+                assert_eq!(child.remaining_improvements_mask(&unseen), improvements);
+                let (ukeire, ukeire_count) = reference_remaining(child.counts(), tile_set, &unseen);
+                assert_eq!(
+                    *row,
+                    DiscardReport {
+                        discard,
+                        shanten: reference_breakdown(child.counts(), tile_set),
+                        ukeire,
+                        ukeire_count,
+                        improvements,
+                        improvement_count: improvements
+                            .iter()
+                            .map(|t| u16::from(unseen[t.index()]))
+                            .sum(),
+                    }
+                );
             }
         }
     }

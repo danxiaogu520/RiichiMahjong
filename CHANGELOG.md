@@ -6,6 +6,10 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Added
 
+- Compare standard, seven-pairs and thirteen-orphans shanten and effective draws with
+  `shanten_breakdown` and `DrawAnalysis::ukeire_mask_for`.
+- Analyze unseen improvements and discard choices with `DrawAnalysis::remaining_improvements_mask`,
+  `DrawAnalysis::improvement_paths` and `DiscardAnalysis::discard_reports`.
 - Run self-contained examples for scoring, discards, live games, replay, audit, seat views, recovery and the Tokio runner.
 
 - Compare discards with optional seeded Monte Carlo rollouts from observer-visible data.
