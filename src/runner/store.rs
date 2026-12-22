@@ -11,9 +11,15 @@ pub struct StorePosition {
 }
 
 impl StorePosition {
-    pub const fn new(byte_len: usize, revision: u64) -> Self { Self { byte_len, revision } }
-    pub const fn byte_len(self) -> usize { self.byte_len }
-    pub const fn revision(self) -> u64 { self.revision }
+    pub const fn new(byte_len: usize, revision: u64) -> Self {
+        Self { byte_len, revision }
+    }
+    pub const fn byte_len(self) -> usize {
+        self.byte_len
+    }
+    pub const fn revision(self) -> u64 {
+        self.revision
+    }
 
     pub fn at_new_length(self, byte_len: usize) -> Result<Self, StoreError> {
         let revision = self.revision.checked_add(1).ok_or(StoreError::Capacity)?;
@@ -21,7 +27,11 @@ impl StorePosition {
     }
 
     pub fn after_append(self, count: usize) -> Result<Self, StoreError> {
-        self.at_new_length(self.byte_len.checked_add(count).ok_or(StoreError::Capacity)?)
+        self.at_new_length(
+            self.byte_len
+                .checked_add(count)
+                .ok_or(StoreError::Capacity)?,
+        )
     }
 }
 
@@ -37,7 +47,10 @@ pub enum StoreError {
     AlreadyExists,
     NotFound,
     Fenced,
-    PositionMismatch { expected: StorePosition, actual: StorePosition },
+    PositionMismatch {
+        expected: StorePosition,
+        actual: StorePosition,
+    },
     Conflict(String),
     /// Transient failure whose write outcome is unknown (such as timeout or broken connection).
     Unavailable(String),
@@ -69,7 +82,8 @@ pub trait LogStore: Send + Sync {
     type Writer: LogWriter;
 
     fn create_exclusive(
-        &self, header: &[u8],
+        &self,
+        header: &[u8],
     ) -> impl Future<Output = Result<(Self::Writer, StorePosition), StoreError>> + Send;
 
     fn takeover(&self) -> impl Future<Output = Result<Self::Writer, StoreError>> + Send;
@@ -78,7 +92,10 @@ pub trait LogStore: Send + Sync {
 impl<S: LogStore + ?Sized> LogStore for &S {
     type Writer = S::Writer;
 
-    async fn create_exclusive(&self, header: &[u8]) -> Result<(Self::Writer, StorePosition), StoreError> {
+    async fn create_exclusive(
+        &self,
+        header: &[u8],
+    ) -> Result<(Self::Writer, StorePosition), StoreError> {
         S::create_exclusive(*self, header).await
     }
 
@@ -97,11 +114,15 @@ pub trait LogWriter: Send + Sync + 'static {
     fn read_committed(&self) -> impl Future<Output = Result<CommittedLog, StoreError>> + Send;
 
     fn append_at(
-        &self, expected: StorePosition, bytes: &[u8],
+        &self,
+        expected: StorePosition,
+        bytes: &[u8],
     ) -> impl Future<Output = Result<StorePosition, StoreError>> + Send;
 
     fn truncate_at(
-        &self, expected: StorePosition, keep_bytes: usize,
+        &self,
+        expected: StorePosition,
+        keep_bytes: usize,
     ) -> impl Future<Output = Result<StorePosition, StoreError>> + Send;
 }
 
@@ -118,19 +139,24 @@ pub struct MemoryLogStore {
 }
 
 impl MemoryLogStore {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     pub fn from_bytes(bytes: Vec<u8>) -> Self {
         let position = StorePosition::new(bytes.len(), 1);
         Self {
             inner: Arc::new(Mutex::new(MemoryState {
-                generation: 0, record: Some(CommittedLog { position, bytes }),
+                generation: 0,
+                record: Some(CommittedLog { position, bytes }),
             })),
         }
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, MemoryState>, StoreError> {
-        self.inner.lock().map_err(|_| StoreError::Conflict("memory store mutex poisoned".into()))
+        self.inner
+            .lock()
+            .map_err(|_| StoreError::Conflict("memory store mutex poisoned".into()))
     }
 
     /// Inspects committed bytes without taking over writer ownership.
@@ -147,10 +173,13 @@ pub struct MemoryLogWriter {
 
 impl MemoryLogWriter {
     fn access<T>(
-        &self, run: impl FnOnce(&mut CommittedLog) -> Result<T, StoreError>,
+        &self,
+        run: impl FnOnce(&mut CommittedLog) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
         let mut state = self.store.lock()?;
-        if state.generation != self.generation { return Err(StoreError::Fenced); }
+        if state.generation != self.generation {
+            return Err(StoreError::Fenced);
+        }
         run(state.record.as_mut().ok_or(StoreError::NotFound)?)
     }
 
@@ -158,7 +187,10 @@ impl MemoryLogWriter {
         if record.position == expected {
             Ok(())
         } else {
-            Err(StoreError::PositionMismatch { expected, actual: record.position })
+            Err(StoreError::PositionMismatch {
+                expected,
+                actual: record.position,
+            })
         }
     }
 }
@@ -166,20 +198,42 @@ impl MemoryLogWriter {
 impl LogStore for MemoryLogStore {
     type Writer = MemoryLogWriter;
 
-    async fn create_exclusive(&self, header: &[u8]) -> Result<(Self::Writer, StorePosition), StoreError> {
+    async fn create_exclusive(
+        &self,
+        header: &[u8],
+    ) -> Result<(Self::Writer, StorePosition), StoreError> {
         let mut state = self.lock()?;
-        if state.record.is_some() { return Err(StoreError::AlreadyExists); }
+        if state.record.is_some() {
+            return Err(StoreError::AlreadyExists);
+        }
         let position = StorePosition::new(header.len(), 1);
         state.generation = 1;
-        state.record = Some(CommittedLog { position, bytes: header.to_vec() });
-        Ok((MemoryLogWriter { store: self.clone(), generation: 1 }, position))
+        state.record = Some(CommittedLog {
+            position,
+            bytes: header.to_vec(),
+        });
+        Ok((
+            MemoryLogWriter {
+                store: self.clone(),
+                generation: 1,
+            },
+            position,
+        ))
     }
 
     async fn takeover(&self) -> Result<Self::Writer, StoreError> {
         let mut state = self.lock()?;
-        if state.record.is_none() { return Err(StoreError::NotFound); }
-        state.generation = state.generation.checked_add(1).ok_or(StoreError::Capacity)?;
-        Ok(MemoryLogWriter { store: self.clone(), generation: state.generation })
+        if state.record.is_none() {
+            return Err(StoreError::NotFound);
+        }
+        state.generation = state
+            .generation
+            .checked_add(1)
+            .ok_or(StoreError::Capacity)?;
+        Ok(MemoryLogWriter {
+            store: self.clone(),
+            generation: state.generation,
+        })
     }
 }
 
@@ -188,7 +242,11 @@ impl LogWriter for MemoryLogWriter {
         self.access(|record| Ok(record.clone()))
     }
 
-    async fn append_at(&self, expected: StorePosition, bytes: &[u8]) -> Result<StorePosition, StoreError> {
+    async fn append_at(
+        &self,
+        expected: StorePosition,
+        bytes: &[u8],
+    ) -> Result<StorePosition, StoreError> {
         self.access(|record| {
             Self::compare(record, expected)?;
             let next = expected.after_append(bytes.len())?;
@@ -198,11 +256,17 @@ impl LogWriter for MemoryLogWriter {
         })
     }
 
-    async fn truncate_at(&self, expected: StorePosition, keep: usize) -> Result<StorePosition, StoreError> {
+    async fn truncate_at(
+        &self,
+        expected: StorePosition,
+        keep: usize,
+    ) -> Result<StorePosition, StoreError> {
         self.access(|record| {
             Self::compare(record, expected)?;
             if keep > record.bytes.len() {
-                return Err(StoreError::Conflict("truncate would extend the record".into()));
+                return Err(StoreError::Conflict(
+                    "truncate would extend the record".into(),
+                ));
             }
             let next = expected.at_new_length(keep)?;
             record.bytes.truncate(keep);

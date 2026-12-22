@@ -143,7 +143,8 @@ fn observations_reject_a_fifth_copy() {
     let mode = GameMode::FourPlayer;
     let config = GameConfig::tenhou(mode, GameLength::Tonpuu);
     let mut tracker = EventTracker::new(config).unwrap();
-    let tile = TileFace { copy:None,
+    let tile = TileFace {
+        copy: None,
         kind: TileType::MAN_1,
         red: false,
     };

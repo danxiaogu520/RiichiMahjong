@@ -11,8 +11,7 @@ mod store;
 mod types;
 
 pub use store::{
-    CommittedLog, MemoryLogStore, MemoryLogWriter, LogStore, LogWriter,
-    StoreError, StorePosition,
+    CommittedLog, LogStore, LogWriter, MemoryLogStore, MemoryLogWriter, StoreError, StorePosition,
 };
 pub use types::{
     RunnerConfig, RunnerError, SeatOptions, SeatPrompt, SeatStreamError, SeatUpdate,
@@ -36,12 +35,17 @@ pub struct Runner {
 }
 
 impl Runner {
-    pub async fn start<S: LogStore>(game_config: GameConfig, store: S) -> Result<Self, RunnerError> {
+    pub async fn start<S: LogStore>(
+        game_config: GameConfig,
+        store: S,
+    ) -> Result<Self, RunnerError> {
         Self::start_with_config(game_config, store, RunnerConfig::default()).await
     }
 
     pub async fn start_with_config<S: LogStore>(
-        game_config: GameConfig, store: S, config: RunnerConfig,
+        game_config: GameConfig,
+        store: S,
+        config: RunnerConfig,
     ) -> Result<Self, RunnerError> {
         config.validate()?;
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| RunnerError::NoRuntime)?;
@@ -54,7 +58,8 @@ impl Runner {
     }
 
     pub async fn recover_with_config<S: LogStore>(
-        store: S, config: RunnerConfig,
+        store: S,
+        config: RunnerConfig,
     ) -> Result<Self, RunnerError> {
         config.validate()?;
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| RunnerError::NoRuntime)?;
@@ -63,7 +68,9 @@ impl Runner {
     }
 
     fn spawn<W: LogWriter>(
-        runtime: tokio::runtime::Handle, actor: Actor<W>, config: RunnerConfig,
+        runtime: tokio::runtime::Handle,
+        actor: Actor<W>,
+        config: RunnerConfig,
     ) -> Self {
         let (tx, rx) = mpsc::channel(config.command_capacity);
         let (finished, completion) = watch::channel(None);
@@ -72,7 +79,10 @@ impl Runner {
             finished.send_replace(Some(result.clone()));
             result
         });
-        Self { handle: RunnerHandle { tx, completion }, task }
+        Self {
+            handle: RunnerHandle { tx, completion },
+            task,
+        }
     }
 
     pub fn handle(&self) -> RunnerHandle {
@@ -105,16 +115,21 @@ pub struct RunnerHandle {
 
 impl RunnerHandle {
     async fn request<T>(
-        &self, build: impl FnOnce(oneshot::Sender<Result<T, RunnerError>>) -> Command,
+        &self,
+        build: impl FnOnce(oneshot::Sender<Result<T, RunnerError>>) -> Command,
     ) -> Result<T, RunnerError> {
         let (reply, receive) = oneshot::channel();
-        self.tx.send(build(reply)).await.map_err(|_| RunnerError::Closed)?;
+        self.tx
+            .send(build(reply))
+            .await
+            .map_err(|_| RunnerError::Closed)?;
         receive.await.map_err(|_| RunnerError::ReplyLost)?
     }
 
     /// Submits a message to the match. Once enqueued, processing completes even if the caller cancels the future.
     pub async fn submit(&self, message: GameMessage) -> Result<SubmitReceipt, RunnerError> {
-        self.request(|reply| Command::Submit { message, reply }).await
+        self.request(|reply| Command::Submit { message, reply })
+            .await
     }
 
     pub async fn current_request(&self) -> Result<ServerRequestView, RunnerError> {
@@ -130,7 +145,10 @@ impl RunnerHandle {
     pub async fn shutdown(&self) -> Result<(), RunnerError> {
         let mut completion = self.completion.clone();
         let _ = self.tx.send(Command::Shutdown).await;
-        let finished = completion.wait_for(Option::is_some).await.map_err(|_| RunnerError::ReplyLost)?;
+        let finished = completion
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| RunnerError::ReplyLost)?;
         finished.as_ref().expect("completion predicate").clone()
     }
 }

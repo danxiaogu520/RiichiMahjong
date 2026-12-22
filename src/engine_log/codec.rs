@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::rules::GameConfig;
 
-use super::{ArchivedLog, LogEntry, EngineLog, LogError, LogLine};
+use super::{ArchivedLog, EngineLog, LogEntry, LogError, LogLine};
 
 /// Wire format shared by JSON records, archived records and JSONL headers.
 pub const LOG_FORMAT_VERSION: u32 = 1;
@@ -29,7 +29,8 @@ impl Serialize for EngineLog {
             format_version: LOG_FORMAT_VERSION,
             config: &self.config,
             events: &self.events,
-        }.serialize(serializer)
+        }
+        .serialize(serializer)
     }
 }
 
@@ -38,17 +39,17 @@ impl TryFrom<WireLog<GameConfig, Vec<LogEntry>>> for EngineLog {
 
     fn try_from(raw: WireLog<GameConfig, Vec<LogEntry>>) -> Result<Self, Self::Error> {
         check_version(raw.format_version)?;
-        Ok(Self { config: raw.config, events: raw.events })
+        Ok(Self {
+            config: raw.config,
+            events: raw.events,
+        })
     }
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum WireLine<C, E> {
-    Header {
-        format_version: u32,
-        config: C,
-    },
+    Header { format_version: u32, config: C },
     Event(E),
 }
 
@@ -57,9 +58,13 @@ type BorrowedLine<'a> = WireLine<&'a GameConfig, &'a LogEntry>;
 impl Serialize for LogLine {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
-            Self::Header { config } => BorrowedLine::Header { format_version: LOG_FORMAT_VERSION, config },
+            Self::Header { config } => BorrowedLine::Header {
+                format_version: LOG_FORMAT_VERSION,
+                config,
+            },
             Self::Event(event) => BorrowedLine::Event(event),
-        }.serialize(serializer)
+        }
+        .serialize(serializer)
     }
 }
 
@@ -68,7 +73,10 @@ impl TryFrom<WireLine<GameConfig, LogEntry>> for LogLine {
 
     fn try_from(raw: WireLine<GameConfig, LogEntry>) -> Result<Self, Self::Error> {
         match raw {
-            WireLine::Header { format_version, config } => {
+            WireLine::Header {
+                format_version,
+                config,
+            } => {
                 check_version(format_version)?;
                 Ok(Self::Header { config })
             }
@@ -80,14 +88,22 @@ impl TryFrom<WireLine<GameConfig, LogEntry>> for LogLine {
 // On failure, check only the envelope so a future schema with different
 // fields still gets a typed version error. Successful reads stay single-pass.
 #[derive(Deserialize)]
-struct Version { format_version: u32 }
+struct Version {
+    format_version: u32,
+}
 #[derive(Deserialize)]
-struct ArchivedVersion { log: Version }
+struct ArchivedVersion {
+    log: Version,
+}
 #[derive(Deserialize)]
-struct HeaderVersion { header: Version }
+struct HeaderVersion {
+    header: Version,
+}
 
 fn version_error(version: Option<Version>, fallback: LogError) -> LogError {
-    version.and_then(|v| check_version(v.format_version).err()).unwrap_or(fallback)
+    version
+        .and_then(|v| check_version(v.format_version).err())
+        .unwrap_or(fallback)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,7 +115,9 @@ pub struct RecoveredJsonl {
 }
 
 fn json_error(e: serde_json::Error) -> LogError {
-    LogError::Json { detail: e.to_string() }
+    LogError::Json {
+        detail: e.to_string(),
+    }
 }
 
 pub fn encode_json(record: &EngineLog) -> Result<String, LogError> {
@@ -109,9 +127,8 @@ pub fn encode_json(record: &EngineLog) -> Result<String, LogError> {
 
 pub fn decode_json(bytes: impl AsRef<[u8]>) -> Result<EngineLog, LogError> {
     let bytes = bytes.as_ref();
-    let record: EngineLog = serde_json::from_slice(bytes).map_err(|e| {
-        version_error(serde_json::from_slice(bytes).ok(), json_error(e))
-    })?;
+    let record: EngineLog = serde_json::from_slice(bytes)
+        .map_err(|e| version_error(serde_json::from_slice(bytes).ok(), json_error(e)))?;
     record.validate()?;
     Ok(record)
 }
@@ -124,7 +141,9 @@ pub fn encode_archived_json(archived: &ArchivedLog) -> Result<String, LogError> 
 pub fn decode_archived_json(bytes: impl AsRef<[u8]>) -> Result<ArchivedLog, LogError> {
     let bytes = bytes.as_ref();
     let archived: ArchivedLog = serde_json::from_slice(bytes).map_err(|e| {
-        let version = serde_json::from_slice::<ArchivedVersion>(bytes).ok().map(|v| v.log);
+        let version = serde_json::from_slice::<ArchivedVersion>(bytes)
+            .ok()
+            .map(|v| v.log);
         version_error(version, json_error(e))
     })?;
     archived.validate()?;
@@ -139,13 +158,21 @@ pub fn encode_line(line: &LogLine) -> Result<String, LogError> {
 }
 
 fn decode_at(bytes: &[u8], line: usize) -> Result<LogLine, LogError> {
-    let err = |e: serde_json::Error| LogError::Jsonl { line, detail: e.to_string() };
+    let err = |e: serde_json::Error| LogError::Jsonl {
+        line,
+        detail: e.to_string(),
+    };
     let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
     if bytes.contains(&b'\n') {
-        return Err(LogError::Jsonl { line, detail: "expected exactly one line".into() });
+        return Err(LogError::Jsonl {
+            line,
+            detail: "expected exactly one line".into(),
+        });
     }
     serde_json::from_slice(bytes).map_err(|e| {
-        let version = serde_json::from_slice::<HeaderVersion>(bytes).ok().map(|v| v.header);
+        let version = serde_json::from_slice::<HeaderVersion>(bytes)
+            .ok()
+            .map(|v| v.header);
         version_error(version, err(e))
     })
 }
@@ -157,7 +184,10 @@ pub fn decode_line(bytes: impl AsRef<[u8]>) -> Result<LogLine, LogError> {
 pub fn encode_jsonl(record: &EngineLog) -> Result<String, LogError> {
     record.validate()?;
     let mut bytes = Vec::new();
-    let header = BorrowedLine::Header { format_version: LOG_FORMAT_VERSION, config: &record.config };
+    let header = BorrowedLine::Header {
+        format_version: LOG_FORMAT_VERSION,
+        config: &record.config,
+    };
     serde_json::to_writer(&mut bytes, &header).map_err(json_error)?;
     bytes.push(b'\n');
     for event in &record.events {
@@ -187,21 +217,31 @@ fn skip_space(mut bytes: &[u8]) -> &[u8] {
 /// Recognizes encoder-emitted tags for tail repair only; complete lines take the standard serde path.
 fn event_envelope_prefix(bytes: &[u8]) -> bool {
     let bytes = skip_space(bytes);
-    if !bytes.starts_with(b"{") { return false; }
-    [b"\"message_received\"".as_slice(), b"\"message_processed\""].into_iter().any(|kind| {
-        let mut rest = bytes;
-        for token in [b"{".as_slice(), b"\"event\"", b":", b"{", kind, b":", b"{"] {
-            rest = skip_space(rest);
-            if rest.len() < token.len() { return token.starts_with(rest); }
-            let Some(tail) = rest.strip_prefix(token) else { return false };
-            rest = tail;
-        }
-        true
-    })
+    if !bytes.starts_with(b"{") {
+        return false;
+    }
+    [b"\"message_received\"".as_slice(), b"\"message_processed\""]
+        .into_iter()
+        .any(|kind| {
+            let mut rest = bytes;
+            for token in [b"{".as_slice(), b"\"event\"", b":", b"{", kind, b":", b"{"] {
+                rest = skip_space(rest);
+                if rest.len() < token.len() {
+                    return token.starts_with(rest);
+                }
+                let Some(tail) = rest.strip_prefix(token) else {
+                    return false;
+                };
+                rest = tail;
+            }
+            true
+        })
 }
 
 fn torn_json(bytes: &[u8]) -> bool {
-    if !event_envelope_prefix(bytes) { return false; }
+    if !event_envelope_prefix(bytes) {
+        return false;
+    }
     let prefix = match std::str::from_utf8(bytes) {
         Ok(_) => bytes,
         Err(e) if e.error_len().is_none() => {
@@ -227,16 +267,24 @@ fn torn_json(bytes: &[u8]) -> bool {
 /// EOF can cause serde to commit a partial integer early (for example reading `2` from seat `29`).
 /// Truncation recovery is allowed only if appending digits and whitespace advances strict decoding to the new EOF.
 fn unfinished_wire_integer(prefix: &[u8]) -> bool {
-    let digits_len = prefix.iter().rev().take_while(|b| b.is_ascii_digit()).count();
+    let digits_len = prefix
+        .iter()
+        .rev()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
     // 需要补位才能通过领域校验的牌、风及座位编码均在 u8 范围内。
     // 其余普通整数的合法十进制前缀由上面的 EOF 分支直接处理。
-    if !(1..=2).contains(&digits_len) { return false; }
+    if !(1..=2).contains(&digits_len) {
+        return false;
+    }
     let (head, digits) = prefix.split_at(prefix.len() - digits_len);
     if digits[0] == b'0' || !matches!(head.trim_ascii_end().last(), Some(b':' | b'[' | b',')) {
         return false;
     }
 
-    let stem = digits.iter().fold(0u16, |n, &b| 10 * n + u16::from(b - b'0'));
+    let stem = digits
+        .iter()
+        .fold(0u16, |n, &b| 10 * n + u16::from(b - b'0'));
     let mut probe = prefix.to_vec();
     for scale in [10, 100] {
         let first = stem * scale;
@@ -262,7 +310,11 @@ fn read_lines(bytes: &[u8], recover: bool) -> Result<RecoveredJsonl, LogError> {
         let decoded = match decode_at(raw, line) {
             Ok(value) => value,
             Err(LogError::Jsonl { .. })
-                if recover && record.is_some() && last && !raw.ends_with(b"\n") && torn_json(raw) =>
+                if recover
+                    && record.is_some()
+                    && last
+                    && !raw.ends_with(b"\n")
+                    && torn_json(raw) =>
             {
                 break;
             }
@@ -275,14 +327,22 @@ fn read_lines(bytes: &[u8], recover: bool) -> Result<RecoveredJsonl, LogError> {
             LogLine::Header { config } if record.is_none() => record = Some(EngineLog::new(config)),
             LogLine::Header { .. } => return Err(LogError::DuplicateHeader { line }),
             LogLine::Event(event) => {
-                record.as_mut().ok_or(LogError::MissingHeader)?.events.push(event);
+                record
+                    .as_mut()
+                    .ok_or(LogError::MissingHeader)?
+                    .events
+                    .push(event);
             }
         }
         valid_bytes += raw.len();
     }
     let record = record.ok_or(LogError::MissingHeader)?;
     record.validate()?;
-    Ok(RecoveredJsonl { log: record, valid_bytes, discarded_bytes: bytes.len() - valid_bytes })
+    Ok(RecoveredJsonl {
+        log: record,
+        valid_bytes,
+        discarded_bytes: bytes.len() - valid_bytes,
+    })
 }
 
 #[cfg(test)]
@@ -314,19 +374,30 @@ mod tests {
         let future = r#"{"new_field":true,"format_version":2}"#;
         let error = LogError::UnsupportedFormatVersion { version: 2 };
         assert_eq!(decode_json(future).unwrap_err(), error);
-        assert_eq!(decode_archived_json(format!(r#"{{"log":{future}}}"#)).unwrap_err(), error);
+        assert_eq!(
+            decode_archived_json(format!(r#"{{"log":{future}}}"#)).unwrap_err(),
+            error
+        );
         let header = format!(r#"{{"header":{future}}}"#);
         assert_eq!(decode_line(&header).unwrap_err(), error);
         assert_eq!(decode_jsonl(&header).unwrap_err(), error);
-        assert_eq!(decode_jsonl_recovering_tail(format!("{header}\n{{")).unwrap_err(), error);
+        assert_eq!(
+            decode_jsonl_recovering_tail(format!("{header}\n{{")).unwrap_err(),
+            error
+        );
 
         let json = encode_json(&EngineLog::new(rules())).unwrap();
         let marker = "\"format_version\":1";
         let zero = json.replace(marker, "\"format_version\":0");
-        assert_eq!(decode_json(&zero).unwrap_err(), LogError::UnsupportedFormatVersion { version: 0 });
+        assert_eq!(
+            decode_json(&zero).unwrap_err(),
+            LogError::UnsupportedFormatVersion { version: 0 }
+        );
         assert!(serde_json::from_str::<EngineLog>(&zero).is_err());
         for bad in ["null", "-1", "\"1\"", "1,\"format_version\":1"] {
-            assert!(decode_json(json.replace(marker, &format!("\"format_version\":{bad}"))).is_err());
+            assert!(
+                decode_json(json.replace(marker, &format!("\"format_version\":{bad}"))).is_err()
+            );
         }
     }
 
@@ -351,15 +422,26 @@ mod tests {
         let record = EngineLog::new(rules());
         let mut value = serde_json::to_value(&record).unwrap();
         value["unexpected"] = serde_json::json!(1);
-        assert!(matches!(decode_json(value.to_string()), Err(LogError::Json { .. })));
+        assert!(matches!(
+            decode_json(value.to_string()),
+            Err(LogError::Json { .. })
+        ));
         let encoded = encode_json(&record).unwrap().replacen(
-            "\"events\":[]", "\"events\":[],\"events\":[]", 1,
+            "\"events\":[]",
+            "\"events\":[],\"events\":[]",
+            1,
         );
         assert!(decode_json(encoded).is_err());
         let header = encode_jsonl(&record).unwrap();
         let malformed_header = header.replacen("\"header\":{", "\"header\":{\"unexpected\":1,", 1);
-        assert!(matches!(decode_jsonl_recovering_tail(malformed_header), Err(LogError::Jsonl { line: 1, .. })));
-        assert_eq!(decode_jsonl(format!("{header}{header}")).unwrap_err(), LogError::DuplicateHeader { line: 2 });
+        assert!(matches!(
+            decode_jsonl_recovering_tail(malformed_header),
+            Err(LogError::Jsonl { line: 1, .. })
+        ));
+        assert_eq!(
+            decode_jsonl(format!("{header}{header}")).unwrap_err(),
+            LogError::DuplicateHeader { line: 2 }
+        );
         assert_eq!(decode_jsonl("").unwrap_err(), LogError::MissingHeader);
     }
 
@@ -374,13 +456,17 @@ mod tests {
         let line = encode_line(&LogLine::Event(LogEntry::MessageReceived {
             message_id: MessageId::new(1),
             message: GameMessage::Choose {
-                window_id: WindowId::new(12), seat: Seat::WEST, choice: Choice::Response(Response::Pass),
+                window_id: WindowId::new(12),
+                seat: Seat::WEST,
+                choice: Choice::Response(Response::Pass),
             },
-        })).unwrap();
+        }))
+        .unwrap();
         let object = line.trim_end_matches('\n').as_bytes();
         for cut in 1..object.len() {
             let input = [header.as_bytes(), &object[..cut]].concat();
-            let got = decode_jsonl_recovering_tail(input).unwrap_or_else(|e| panic!("cut {cut}: {e}"));
+            let got =
+                decode_jsonl_recovering_tail(input).unwrap_or_else(|e| panic!("cut {cut}: {e}"));
             assert_eq!((got.valid_bytes, got.discarded_bytes), (header.len(), cut));
             assert_eq!(got.log, record);
         }
@@ -393,16 +479,20 @@ mod tests {
     fn only_an_unterminated_seat_number_with_a_valid_completion_is_recoverable() {
         let head = br#"{"event":{"message_received":{"message_id":1,"message":{"choose":{"window_id":12,"seat":"#;
         for (suffix, recoverable) in [
-            (b"2".as_slice(), true),   // 27、28、29
-            (b"3".as_slice(), true),   // 30
-            (b"0".as_slice(), false),  // JSON 整数不能续写前导零
-            (b"9".as_slice(), false),  // 没有以 9 开头的座位
+            (b"2".as_slice(), true),  // 27、28、29
+            (b"3".as_slice(), true),  // 30
+            (b"0".as_slice(), false), // JSON 整数不能续写前导零
+            (b"9".as_slice(), false), // 没有以 9 开头的座位
             (b"31".as_slice(), false),
             (b"2 ".as_slice(), false), // 空格或逗号已结束整数
             (b"2,".as_slice(), false),
             (br#"2,"choice":2"#.as_slice(), false), // 补最后的数字无法修复前面的座位
         ] {
-            assert_eq!(torn_json(&[head.as_slice(), suffix].concat()), recoverable, "{suffix:?}");
+            assert_eq!(
+                torn_json(&[head.as_slice(), suffix].concat()),
+                recoverable,
+                "{suffix:?}"
+            );
         }
     }
 
@@ -422,13 +512,19 @@ mod tests {
         };
         let line = encode_line(&LogLine::Event(event)).unwrap();
         for marker in [",135", "\"back\":135"] {
-            let number_start = line.find(marker).expect("fixture contains the three-digit value")
-                + marker.len() - 3;
+            let number_start = line
+                .find(marker)
+                .expect("fixture contains the three-digit value")
+                + marker.len()
+                - 3;
             for digits in [1, 2] {
                 let cut = number_start + digits;
                 let input = [header.as_bytes(), &line.as_bytes()[..cut]].concat();
                 let recovered = decode_jsonl_recovering_tail(input).unwrap();
-                assert_eq!((recovered.valid_bytes, recovered.discarded_bytes), (header.len(), cut));
+                assert_eq!(
+                    (recovered.valid_bytes, recovered.discarded_bytes),
+                    (header.len(), cut)
+                );
                 assert_eq!(recovered.log, record);
             }
         }
@@ -438,8 +534,15 @@ mod tests {
     fn impossible_prefixes_and_duplicate_headers_are_never_repaired() {
         let header = encode_jsonl(&EngineLog::new(rules())).unwrap();
         for suffix in [
-            b" ".as_slice(), b"\r", b"[1,2", b"\"abc", b"\xc3", b"{\"wrong",
-            b"{\"event\":\xc3", b"{\"header\":", b"{\"event\":{\"wrong",
+            b" ".as_slice(),
+            b"\r",
+            b"[1,2",
+            b"\"abc",
+            b"\xc3",
+            b"{\"wrong",
+            b"{\"event\":\xc3",
+            b"{\"header\":",
+            b"{\"event\":{\"wrong",
             b"{\"event\":{\"message_received\":{\xc3",
             b"{\"event\":{\"message_received\":{\"message_id\":\xc3",
             b"{\"event\":{\"message_received\":{\"\\\xc3",
@@ -453,7 +556,10 @@ mod tests {
         for ending in [b"".as_slice(), b"\n", b"\n{}"] {
             let duplicate = header.trim_end_matches('\n').as_bytes();
             let input = [header.as_bytes(), duplicate, ending].concat();
-            assert_eq!(decode_jsonl_recovering_tail(input), Err(LogError::DuplicateHeader { line: 2 }));
+            assert_eq!(
+                decode_jsonl_recovering_tail(input),
+                Err(LogError::DuplicateHeader { line: 2 })
+            );
         }
     }
 
@@ -471,19 +577,33 @@ mod tests {
         assert_eq!(recovered.valid_bytes, prefix.len());
         assert_eq!(recovered.discarded_bytes, torn.len() - prefix.len());
         assert_eq!(recovered.log, record);
-        assert!(recovered.log.verify_replay().unwrap().trailing_received.is_some());
+        assert!(recovered
+            .log
+            .verify_replay()
+            .unwrap()
+            .trailing_received
+            .is_some());
 
         torn.push(b'\n');
         assert!(decode_jsonl_recovering_tail(&torn).is_err());
         torn.extend_from_slice(line.as_bytes());
-        assert!(matches!(decode_jsonl_recovering_tail(&torn), Err(LogError::CorruptMiddle { .. })));
-        assert!(decode_jsonl_recovering_tail(format!("{prefix}{{\"event\":{{\"unknown\":0}}}}")).is_err());
+        assert!(matches!(
+            decode_jsonl_recovering_tail(&torn),
+            Err(LogError::CorruptMiddle { .. })
+        ));
+        assert!(
+            decode_jsonl_recovering_tail(format!("{prefix}{{\"event\":{{\"unknown\":0}}}}"))
+                .is_err()
+        );
         assert!(decode_jsonl_recovering_tail(b"{\"header\":").is_err());
 
         let mut utf8 = prefix.as_bytes().to_vec();
         utf8.extend_from_slice(b"{\"event\":{\"message_received\":{\"");
         utf8.push(0xe7);
-        assert_eq!(decode_jsonl_recovering_tail(utf8).unwrap().valid_bytes, prefix.len());
+        assert_eq!(
+            decode_jsonl_recovering_tail(utf8).unwrap().valid_bytes,
+            prefix.len()
+        );
     }
 
     #[test]

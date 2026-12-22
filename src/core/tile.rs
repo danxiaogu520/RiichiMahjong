@@ -77,7 +77,9 @@ impl TileSet {
     }
 
     pub fn tiles(self) -> impl Iterator<Item = Tile> {
-        (0u8..136).filter_map(Tile::from_id).filter(move |&tile| self.contains_tile(tile))
+        (0u8..136)
+            .filter_map(Tile::from_id)
+            .filter(move |&tile| self.contains_tile(tile))
     }
 }
 
@@ -230,7 +232,9 @@ impl FromStr for TileType {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let bytes = s.as_bytes();
         if bytes.len() != 2 {
-            return Err(CoreError::InvalidNotation(format!("expected a two-character tile token, got `{s}`")));
+            return Err(CoreError::InvalidNotation(format!(
+                "expected a two-character tile token, got `{s}`"
+            )));
         }
         let digit = bytes[0];
         let (base, max) = match bytes[1] {
@@ -418,8 +422,14 @@ mod tests {
             let ordinal = kind.ordinal();
             assert_eq!(kind.is_number(), kind.index() < 27);
             assert_eq!(kind.is_honor(), !kind.is_number());
-            assert_eq!(kind.is_terminal(), kind.is_number() && matches!(ordinal, 1 | 9));
-            assert_eq!(kind.is_terminal_or_honor(), kind.is_terminal() || kind.is_honor());
+            assert_eq!(
+                kind.is_terminal(),
+                kind.is_number() && matches!(ordinal, 1 | 9)
+            );
+            assert_eq!(
+                kind.is_terminal_or_honor(),
+                kind.is_terminal() || kind.is_honor()
+            );
             assert_eq!(kind.is_simple(), !kind.is_terminal_or_honor());
             for offset in i8::MIN..=i8::MAX {
                 let target = i16::from(ordinal) + i16::from(offset);
@@ -441,7 +451,10 @@ mod tests {
             assert_eq!(tile.copy_index(), id % 4);
             assert_eq!(tile.tile_type().index(), usize::from(id / 4));
             assert_eq!(tile.tile_type().with_copy(tile.copy_index()), Some(tile));
-            assert_eq!(serde_json::to_string(&tile).expect("serialize tile"), id.to_string());
+            assert_eq!(
+                serde_json::to_string(&tile).expect("serialize tile"),
+                id.to_string()
+            );
             assert_round_trip(&tile);
             assert_round_trip(&tile.tile_type());
         }

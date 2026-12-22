@@ -45,13 +45,19 @@ mod tests {
             (Action::Tsumo, json!("tsumo")),
             (Action::Ankan(TileType::EAST), json!({"ankan": 27})),
             (
-                Action::Kakan { tile, meld_index: 2 },
+                Action::Kakan {
+                    tile,
+                    meld_index: 2,
+                },
                 json!({"kakan": {"tile": 52, "meld_index": 2}}),
             ),
             (Action::Kita(tile), json!({"kita": 52})),
             (Action::KyuushuKyuuhai, json!("kyuushu_kyuuhai")),
         ] {
-            assert_eq!(serde_json::to_value(&action).expect("serialize action"), expected);
+            assert_eq!(
+                serde_json::to_value(&action).expect("serialize action"),
+                expected
+            );
             assert_round_trip(&action);
         }
     }
@@ -65,14 +71,23 @@ mod tests {
         for (response, expected) in [
             (Response::Pass, json!("pass")),
             (Response::Ron, json!("ron")),
-            (Response::Chi { tiles: [d, a] }, json!({"chi": {"tiles": [4, 0]}})),
-            (Response::Pon { tiles: [b, a] }, json!({"pon": {"tiles": [1, 0]}})),
+            (
+                Response::Chi { tiles: [d, a] },
+                json!({"chi": {"tiles": [4, 0]}}),
+            ),
+            (
+                Response::Pon { tiles: [b, a] },
+                json!({"pon": {"tiles": [1, 0]}}),
+            ),
             (
                 Response::Minkan { tiles: [c, b, a] },
                 json!({"minkan": {"tiles": [2, 1, 0]}}),
             ),
         ] {
-            assert_eq!(serde_json::to_value(&response).expect("serialize response"), expected);
+            assert_eq!(
+                serde_json::to_value(&response).expect("serialize response"),
+                expected
+            );
             assert_round_trip(&response);
         }
     }
@@ -106,6 +121,9 @@ mod tests {
             serde_json::from_str(r#"{"pon":{"tiles":[0,0]}}"#).expect("decodable choice");
         assert_round_trip(&submitted);
         let tile = tile(TileType::MAN_1, 0);
-        assert_round_trip(&Action::Kakan { tile, meld_index: 99 });
+        assert_round_trip(&Action::Kakan {
+            tile,
+            meld_index: 99,
+        });
     }
 }

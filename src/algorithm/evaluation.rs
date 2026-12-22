@@ -79,12 +79,17 @@ impl fmt::Display for AgariError {
         match self {
             Self::InvalidInput(reason) => match reason {
                 AgariInputError::TileCount { concealed, melds } => {
-                    write!(f, "invalid hand size: {concealed} concealed tiles and {melds} melds")
+                    write!(
+                        f,
+                        "invalid hand size: {concealed} concealed tiles and {melds} melds"
+                    )
                 }
                 AgariInputError::TileOutsideMode(tile) => {
                     write!(f, "tile {} is not part of this game mode", tile.tile_type())
                 }
-                AgariInputError::DuplicateTile(tile) => write!(f, "duplicate tile id {}", tile.id()),
+                AgariInputError::DuplicateTile(tile) => {
+                    write!(f, "duplicate tile id {}", tile.id())
+                }
                 AgariInputError::KitaDisabled => {
                     f.write_str("kita tiles require three-player mode with agari.kita enabled")
                 }
@@ -95,14 +100,17 @@ impl fmt::Display for AgariError {
                     write!(f, "too many kita tiles: {count} (maximum 4)")
                 }
                 AgariInputError::RobbedKanTileConflict(kind) => {
-                    write!(f, "another copy of the robbed kan tile {kind} is outside the kan")
+                    write!(
+                        f,
+                        "another copy of the robbed kan tile {kind} is outside the kan"
+                    )
                 }
                 AgariInputError::RobbedKitaNotNorth(kind) => {
                     write!(f, "rob_kita winning tile must be north, got {kind}")
                 }
-                AgariInputError::InconsistentIppatsu => {
-                    f.write_str("the supplied kan, kita, or rinshan is inconsistent with active ippatsu")
-                }
+                AgariInputError::InconsistentIppatsu => f.write_str(
+                    "the supplied kan, kita, or rinshan is inconsistent with active ippatsu",
+                ),
                 AgariInputError::RoundWind(tile) => write!(f, "invalid round wind {tile}"),
                 AgariInputError::SeatWind(tile) => write!(f, "invalid seat wind {tile}"),
                 AgariInputError::TooManyIndicators { omote, ura } => {
@@ -125,19 +133,25 @@ fn validate_context(
     rules: &AgariRules,
 ) -> Result<(), AgariError> {
     if context.round_wind.suit() != Suit::Wind {
-        return Err(AgariError::InvalidInput(AgariInputError::RoundWind(context.round_wind)));
+        return Err(AgariError::InvalidInput(AgariInputError::RoundWind(
+            context.round_wind,
+        )));
     }
     if Seat::try_from(context.seat_wind)
         .ok()
         .is_none_or(|seat| !context.mode.contains_seat(seat))
     {
-        return Err(AgariError::InvalidInput(AgariInputError::SeatWind(context.seat_wind)));
+        return Err(AgariError::InvalidInput(AgariInputError::SeatWind(
+            context.seat_wind,
+        )));
     }
     if context.dora_indicators.len() > 5 || context.ura_indicators.len() > 5 {
-        return Err(AgariError::InvalidInput(AgariInputError::TooManyIndicators {
-            omote: context.dora_indicators.len(),
-            ura: context.ura_indicators.len(),
-        }));
+        return Err(AgariError::InvalidInput(
+            AgariInputError::TooManyIndicators {
+                omote: context.dora_indicators.len(),
+                ura: context.ura_indicators.len(),
+            },
+        ));
     }
     if !context.kita.is_empty() {
         if context.mode != GameMode::ThreePlayer || !rules.kita {
@@ -148,7 +162,11 @@ fn validate_context(
                 context.kita.len(),
             )));
         }
-        if let Some(&tile) = context.kita.iter().find(|tile| tile.tile_type() != TileType::NORTH) {
+        if let Some(&tile) = context
+            .kita
+            .iter()
+            .find(|tile| tile.tile_type() != TileType::NORTH)
+        {
             return Err(AgariError::InvalidInput(AgariInputError::InvalidKita(tile)));
         }
     }
@@ -161,7 +179,9 @@ fn validate_context(
             || (matches!(context.riichi, super::yaku::AgariRiichi::Double { .. })
                 && (!melds.is_empty() || !context.kita.is_empty())))
     {
-        return Err(AgariError::InvalidInput(AgariInputError::InconsistentIppatsu));
+        return Err(AgariError::InvalidInput(
+            AgariInputError::InconsistentIppatsu,
+        ));
     }
 
     let forbidden = match context.method {
@@ -191,12 +211,19 @@ struct WinningTiles {
 }
 
 impl WinningTiles {
-    fn tiles(&self) -> &[Tile] { &self.physical[..self.len] }
-    fn kinds(&self) -> &[TileType] { &self.kinds[..self.len] }
+    fn tiles(&self) -> &[Tile] {
+        &self.physical[..self.len]
+    }
+    fn kinds(&self) -> &[TileType] {
+        &self.kinds[..self.len]
+    }
 }
 
 fn collect_tiles(
-    hand: &Hand, melds: &Melds, winning_tile: Tile, context: &AgariContextView<'_>,
+    hand: &Hand,
+    melds: &Melds,
+    winning_tile: Tile,
+    context: &AgariContextView<'_>,
 ) -> Result<WinningTiles, AgariError> {
     if melds.len() > 4 || hand.len() + 3 * melds.len() != 13 {
         return Err(AgariError::InvalidInput(AgariInputError::TileCount {
@@ -206,25 +233,37 @@ fn collect_tiles(
     }
     let tile_set = context.mode.tile_set();
     if !tile_set.contains_tile(winning_tile) {
-        return Err(AgariError::InvalidInput(AgariInputError::TileOutsideMode(winning_tile)));
+        return Err(AgariError::InvalidInput(AgariInputError::TileOutsideMode(
+            winning_tile,
+        )));
     }
     if context.method == AgariMethod::RobKita && winning_tile.tile_type() != TileType::NORTH {
-        return Err(AgariError::InvalidInput(AgariInputError::RobbedKitaNotNorth(
-            winning_tile.tile_type(),
-        )));
+        return Err(AgariError::InvalidInput(
+            AgariInputError::RobbedKitaNotNorth(winning_tile.tile_type()),
+        ));
     }
 
     let mut tiles = WinningTiles {
-        physical: [winning_tile; 18], kinds: [winning_tile.tile_type(); 18], len: 0,
+        physical: [winning_tile; 18],
+        kinds: [winning_tile.tile_type(); 18],
+        len: 0,
     };
-    for tile in hand.tiles().iter().copied().chain(melds.as_slice().iter().flat_map(meld_tiles)) {
+    for tile in hand
+        .tiles()
+        .iter()
+        .copied()
+        .chain(melds.as_slice().iter().flat_map(meld_tiles))
+    {
         tiles.physical[tiles.len] = tile;
         tiles.kinds[tiles.len] = tile.tile_type();
         tiles.len += 1;
     }
     let mut seen = [false; 136];
     seen[usize::from(winning_tile.id())] = true;
-    let robbing = matches!(context.method, AgariMethod::RobAnkan | AgariMethod::RobKakan);
+    let robbing = matches!(
+        context.method,
+        AgariMethod::RobAnkan | AgariMethod::RobKakan
+    );
     let mut robbed_type_outside_kan = false;
     for &tile in tiles
         .tiles()
@@ -234,10 +273,14 @@ fn collect_tiles(
         .chain(context.ura_indicators)
     {
         if !tile_set.contains_tile(tile) {
-            return Err(AgariError::InvalidInput(AgariInputError::TileOutsideMode(tile)));
+            return Err(AgariError::InvalidInput(AgariInputError::TileOutsideMode(
+                tile,
+            )));
         }
         if std::mem::replace(&mut seen[usize::from(tile.id())], true) {
-            return Err(AgariError::InvalidInput(AgariInputError::DuplicateTile(tile)));
+            return Err(AgariError::InvalidInput(AgariInputError::DuplicateTile(
+                tile,
+            )));
         }
         if robbing && tile.tile_type() == winning_tile.tile_type() {
             robbed_type_outside_kan = true;
@@ -256,16 +299,21 @@ fn collect_tiles(
 }
 
 fn checked_tiles(
-    hand: &Hand, melds: &Melds, win: Tile, context: &AgariContextView<'_>, rules: &AgariRules,
+    hand: &Hand,
+    melds: &Melds,
+    win: Tile,
+    context: &AgariContextView<'_>,
+    rules: &AgariRules,
 ) -> Result<WinningTiles, AgariError> {
     validate_context(context, melds, rules)?;
     collect_tiles(hand, melds, win, context)
 }
 
 fn concealed_counts(hand: &Hand, melds: &Melds) -> Result<TileCounts, AgariError> {
-    TileCounts::from_hand(hand).ok_or(AgariError::InvalidInput(
-        AgariInputError::TileCount { concealed: hand.len(), melds: melds.len() },
-    ))
+    TileCounts::from_hand(hand).ok_or(AgariError::InvalidInput(AgariInputError::TileCount {
+        concealed: hand.len(),
+        melds: melds.len(),
+    }))
 }
 
 fn allowed(method: AgariMethod, shape: ShapeRef<'_>) -> bool {
@@ -275,15 +323,23 @@ fn allowed(method: AgariMethod, shape: ShapeRef<'_>) -> bool {
 /// The first flag concerns the shape alone. A missing scoring input stops
 /// the search as soon as that flag is known.
 fn eligibility<'a>(
-    counts: &TileCounts, melds: &Melds, win: TileType, context: &AgariContextView<'_>,
-    rules: &AgariRules, mut scoring_tiles: impl FnMut() -> Option<&'a WinningTiles>,
+    counts: &TileCounts,
+    melds: &Melds,
+    win: TileType,
+    context: &AgariContextView<'_>,
+    rules: &AgariRules,
+    mut scoring_tiles: impl FnMut() -> Option<&'a WinningTiles>,
 ) -> (bool, bool) {
     let mut matched = false;
     let mut legal = false;
     visit_candidates(counts, win, |candidate| {
-        if !allowed(context.method, candidate.shape) { return false; }
+        if !allowed(context.method, candidate.shape) {
+            return false;
+        }
         matched = true;
-        let Some(tiles) = scoring_tiles() else { return true };
+        let Some(tiles) = scoring_tiles() else {
+            return true;
+        };
         let facts = HandFacts::from_candidate(candidate, melds, context.method);
         legal = has_yaku(&facts, tiles.kinds(), win, context, rules);
         legal
@@ -292,36 +348,60 @@ fn eligibility<'a>(
 }
 
 pub(crate) fn can_agari_view(
-    hand: &Hand, melds: &Melds, win: Tile, context: &AgariContextView<'_>, rules: &AgariRules,
+    hand: &Hand,
+    melds: &Melds,
+    win: Tile,
+    context: &AgariContextView<'_>,
+    rules: &AgariRules,
 ) -> Result<bool, AgariInputError> {
     let checked = checked_tiles(hand, melds, win, context, rules)
         .and_then(|tiles| concealed_counts(hand, melds).map(|counts| (tiles, counts)));
     match checked {
-        Ok((tiles, counts)) => Ok(eligibility(
-            &counts, melds, win.tile_type(), context, rules, || Some(&tiles),
-        ).1),
+        Ok((tiles, counts)) => {
+            Ok(
+                eligibility(&counts, melds, win.tile_type(), context, rules, || {
+                    Some(&tiles)
+                })
+                .1,
+            )
+        }
         Err(AgariError::InvalidInput(input)) => Err(input),
-        Err(AgariError::ForbiddenMethod(_) | AgariError::NotComplete | AgariError::NoYaku) => Ok(false),
+        Err(AgariError::ForbiddenMethod(_) | AgariError::NotComplete | AgariError::NoYaku) => {
+            Ok(false)
+        }
     }
 }
 
 /// Both response facts come from the same traversal. On an already-furiten
 /// seat, the first eligible structural placement determines the result.
 pub(crate) fn ron_agari_view(
-    hand: &Hand, melds: &Melds, counts: &TileCounts, win: Tile, context: &AgariContextView<'_>,
-    rules: &AgariRules, furiten: bool,
+    hand: &Hand,
+    melds: &Melds,
+    counts: &TileCounts,
+    win: Tile,
+    context: &AgariContextView<'_>,
+    rules: &AgariRules,
+    furiten: bool,
 ) -> (bool, bool) {
     let tiles = OnceCell::new();
     eligibility(counts, melds, win.tile_type(), context, rules, || {
-        if furiten { return None; }
-        tiles.get_or_init(|| checked_tiles(hand, melds, win, context, rules).ok()).as_ref()
+        if furiten {
+            return None;
+        }
+        tiles
+            .get_or_init(|| checked_tiles(hand, melds, win, context, rules).ok())
+            .as_ref()
     })
 }
 
 /// Tests whether the supplied winning tile gives a legal win with yaku.
 /// Input errors follow the same precedence as [`agari_info`].
 pub fn can_agari(
-    hand: &Hand, melds: &Melds, winning_tile: Tile, context: &AgariContext, rules: &AgariRules,
+    hand: &Hand,
+    melds: &Melds,
+    winning_tile: Tile,
+    context: &AgariContext,
+    rules: &AgariRules,
 ) -> Result<bool, AgariInputError> {
     can_agari_view(hand, melds, winning_tile, &context.into(), rules)
 }
@@ -334,10 +414,15 @@ fn selects_tenhou_tile(context: &AgariContext, rules: &AgariRules) -> bool {
 
 /// Maximum basic points over the eligible placements, including independent renhou.
 pub fn agari_base_points(
-    hand: &Hand, melds: &Melds, winning_tile: Tile, context: &AgariContext, rules: &AgariRules,
+    hand: &Hand,
+    melds: &Melds,
+    winning_tile: Tile,
+    context: &AgariContext,
+    rules: &AgariRules,
 ) -> Result<u32, AgariError> {
     if selects_tenhou_tile(context, rules) {
-        return agari_info(hand, melds, winning_tile, context, rules).map(|info| info.base_points());
+        return agari_info(hand, melds, winning_tile, context, rules)
+            .map(|info| info.base_points());
     }
     let context = &AgariContextView::from(context);
     let tiles = checked_tiles(hand, melds, winning_tile, context, rules)?;
@@ -350,13 +435,19 @@ pub fn agari_base_points(
 
     visit_candidates(&counts, kind, |candidate| {
         complete = true;
-        if !allowed(context.method, candidate.shape) { return false; }
+        if !allowed(context.method, candidate.shape) {
+            return false;
+        }
         permitted = true;
         let facts = HandFacts::from_candidate(candidate, melds, context.method);
         let mut multiplier = 0u32;
         let _ = visit_natural(&facts, tiles.kinds(), kind, context, rules, |item| {
             let value = u32::from(item.multiplier);
-            if rules.stack_yakuman { multiplier += value; } else { multiplier = multiplier.max(value); }
+            if rules.stack_yakuman {
+                multiplier += value;
+            } else {
+                multiplier = multiplier.max(value);
+            }
             Continue(())
         });
         let mut points = 8000 * multiplier;
@@ -367,9 +458,12 @@ pub fn agari_base_points(
                 Continue(())
             });
             if ordinary > 0 {
-                let bonus = *dora.get_or_insert_with(|| count_dora(tiles.tiles(), context, rules).total());
+                let bonus =
+                    *dora.get_or_insert_with(|| count_dora(tiles.tiles(), context, rules).total());
                 points = scoring::regular_points(
-                    u128::from(ordinary) + u128::from(bonus), scalar_fu(&facts, context, rules), rules,
+                    u128::from(ordinary) + u128::from(bonus),
+                    scalar_fu(&facts, context, rules),
+                    rules,
                 );
             }
             if context.method == AgariMethod::FirstRon && rules.renhou_mangan {
@@ -382,8 +476,12 @@ pub fn agari_base_points(
         false
     });
 
-    if !complete { return Err(AgariError::NotComplete); }
-    if !permitted { return Err(AgariError::ForbiddenMethod(context.method)); }
+    if !complete {
+        return Err(AgariError::NotComplete);
+    }
+    if !permitted {
+        return Err(AgariError::ForbiddenMethod(context.method));
+    }
     best.ok_or(AgariError::NoYaku)
 }
 
@@ -402,7 +500,10 @@ fn consider(
         fu,
     };
     // decompose_hand 以规范顺序返回候选。完全平手时保留最早的候选。
-    if best.as_ref().is_none_or(|previous| info.priority() > previous.priority()) {
+    if best
+        .as_ref()
+        .is_none_or(|previous| info.priority() > previous.priority())
+    {
         *best = Some(info);
     }
 }
@@ -433,7 +534,8 @@ pub fn agari_info(
             let mut before = counts;
             before.remove(alternative).expect("alternate tile in hand");
             before.add(kind).expect("validated draw fits in hand");
-            let mut info = agari_info_for_tile(&before, alternative, melds, &tiles, context, rules)?;
+            let mut info =
+                agari_info_for_tile(&before, alternative, melds, &tiles, context, rules)?;
             if info.base_points() > best.base_points()
                 || (info.base_points() == best.base_points() && alternative < best_kind)
             {
@@ -475,7 +577,13 @@ fn agari_info_for_tile(
         let facts = HandFacts::new(&candidate, melds, kind, context.method);
         let items = natural_yakuman(&facts, tile_types, kind, context, rules);
         if !items.is_empty() {
-            consider(&mut best, &candidate, HanResult::Yakuman { items }, FuResult::NotApplicable, rules);
+            consider(
+                &mut best,
+                &candidate,
+                HanResult::Yakuman { items },
+                FuResult::NotApplicable,
+                rules,
+            );
             continue;
         }
 
@@ -483,7 +591,13 @@ fn agari_info_for_tile(
         if !yaku.is_empty() {
             let fu = calculate_fu(&facts, context, rules);
             let dora = *dora.get_or_insert_with(|| count_dora(tiles.tiles(), context, rules));
-            consider(&mut best, &candidate, HanResult::Regular { yaku, dora }, fu, rules);
+            consider(
+                &mut best,
+                &candidate,
+                HanResult::Regular { yaku, dora },
+                fu,
+                rules,
+            );
         }
 
         if renhou {
@@ -492,7 +606,10 @@ fn agari_info_for_tile(
                 &mut best,
                 &candidate,
                 HanResult::Regular {
-                    yaku: vec![YakuItem { yaku: Yaku::Renhou, han: 5 }],
+                    yaku: vec![YakuItem {
+                        yaku: Yaku::Renhou,
+                        han: 5,
+                    }],
                     dora: DoraHan::default(),
                 },
                 FuResult::NotApplicable,
@@ -509,13 +626,11 @@ fn agari_info_for_tile(
 
 #[cfg(test)]
 pub(super) mod tests {
-    use crate::rules::DealerOpening;
     use super::*;
     use crate::algorithm::test_support::hand as counts;
-    use crate::algorithm::{
-        AgariRiichi, FixedFuReason, FuReason, WaitKind, Yakuman, YakumanItem,
-    };
+    use crate::algorithm::{AgariRiichi, FixedFuReason, FuReason, WaitKind, Yakuman, YakumanItem};
     use crate::core::Seat;
+    use crate::rules::DealerOpening;
     use crate::rules::{AkaDora, GameConfig, GameLength, PairFu};
 
     fn rules() -> AgariRules {
@@ -546,18 +661,27 @@ pub(super) mod tests {
         for kind in TileType::all() {
             for _ in 0..counts.get(kind) {
                 let next = &mut pool[kind.index()];
-                tiles.push(kind.with_copy(*next).expect("at most four copies in fixture"));
+                tiles.push(
+                    kind.with_copy(*next)
+                        .expect("at most four copies in fixture"),
+                );
                 *next += 1;
             }
         }
         tiles
     }
 
-    pub(in crate::algorithm) fn fixture(before: &str, win: &str, calls: &[&str]) -> (Hand, Melds, Tile) {
+    pub(in crate::algorithm) fn fixture(
+        before: &str,
+        win: &str,
+        calls: &[&str],
+    ) -> (Hand, Melds, Tile) {
         let mut pool = [0u8; 34];
         let hand = Hand::new(take(&mut pool, before)).expect("valid hand");
         let winning = take(&mut pool, win);
-        let [winning_tile] = winning.as_slice() else { panic!("expected one winning tile") };
+        let [winning_tile] = winning.as_slice() else {
+            panic!("expected one winning tile")
+        };
 
         let mut groups = Vec::new();
         let from = Seat::WEST;
@@ -565,11 +689,30 @@ pub(super) mod tests {
             let (kind, notation) = call.split_at(1);
             let tiles = take(&mut pool, notation);
             let meld = match (kind, tiles.as_slice()) {
-                ("c", &[a, b, called]) => Meld::Chi { tiles: [a, b], called, from },
-                ("p", &[a, b, called]) => Meld::Pon { tiles: [a, b], called, from },
-                ("a", &[a, b, c, d]) => Meld::Ankan { tiles: [a, b, c, d] },
-                ("m", &[a, b, c, called]) => Meld::Minkan { tiles: [a, b, c], called, from },
-                ("k", &[a, b, called, added]) => Meld::Kakan { tiles: [a, b], called, from, added },
+                ("c", &[a, b, called]) => Meld::Chi {
+                    tiles: [a, b],
+                    called,
+                    from,
+                },
+                ("p", &[a, b, called]) => Meld::Pon {
+                    tiles: [a, b],
+                    called,
+                    from,
+                },
+                ("a", &[a, b, c, d]) => Meld::Ankan {
+                    tiles: [a, b, c, d],
+                },
+                ("m", &[a, b, c, called]) => Meld::Minkan {
+                    tiles: [a, b, c],
+                    called,
+                    from,
+                },
+                ("k", &[a, b, called, added]) => Meld::Kakan {
+                    tiles: [a, b],
+                    called,
+                    from,
+                    added,
+                },
                 _ => panic!("invalid test meld {call}"),
             };
             groups.push(meld);
@@ -579,13 +722,20 @@ pub(super) mod tests {
     }
 
     fn evaluate(
-        before: &str, win: &str, calls: &[&str], ctx: &AgariContext, rules: &AgariRules,
+        before: &str,
+        win: &str,
+        calls: &[&str],
+        ctx: &AgariContext,
+        rules: &AgariRules,
     ) -> Result<AgariInfo, AgariError> {
         let (hand, melds, tile) = fixture(before, win, calls);
         let detailed = agari_info(&hand, &melds, tile, ctx, rules);
         assert_eq!(
             agari_base_points(&hand, &melds, tile, ctx, rules),
-            detailed.as_ref().map(AgariInfo::base_points).map_err(Clone::clone),
+            detailed
+                .as_ref()
+                .map(AgariInfo::base_points)
+                .map_err(Clone::clone),
             "{before} + {win}, {calls:?}, {ctx:?}"
         );
         let expected = match &detailed {
@@ -599,27 +749,30 @@ pub(super) mod tests {
 
     fn yaku_han(info: &AgariInfo, target: Yaku) -> Option<u8> {
         match &info.han {
-            HanResult::Regular { yaku, .. } => {
-                yaku.iter().find(|item| item.yaku == target).map(|item| item.han)
-            }
+            HanResult::Regular { yaku, .. } => yaku
+                .iter()
+                .find(|item| item.yaku == target)
+                .map(|item| item.han),
             HanResult::Yakuman { .. } => None,
         }
     }
 
     fn yakuman_value(info: &AgariInfo, target: Yakuman) -> Option<u8> {
         match &info.han {
-            HanResult::Yakuman { items } => {
-                items.iter().find(|item| item.yakuman == target).map(|item| item.multiplier)
-            }
+            HanResult::Yakuman { items } => items
+                .iter()
+                .find(|item| item.yakuman == target)
+                .map(|item| item.multiplier),
             HanResult::Regular { .. } => None,
         }
     }
 
     fn fu_item(info: &AgariInfo, reason: FuReason) -> Option<u16> {
         match &info.fu {
-            FuResult::Calculated { items, .. } => {
-                items.iter().find(|item| item.reason == reason).map(|item| item.fu)
-            }
+            FuResult::Calculated { items, .. } => items
+                .iter()
+                .find(|item| item.reason == reason)
+                .map(|item| item.fu),
             _ => None,
         }
     }
@@ -631,13 +784,26 @@ pub(super) mod tests {
         let closed = evaluate("234s45m456p678s22p", "6m", &[], &ctx, &rules).unwrap();
         assert_eq!(yaku_han(&closed, Yaku::Pinfu), Some(1));
         assert_eq!(yaku_han(&closed, Yaku::MenzenTsumo), Some(1));
-        assert_eq!(closed.fu, FuResult::Fixed { reason: FixedFuReason::PinfuTsumo, fu: 20 });
+        assert_eq!(
+            closed.fu,
+            FuResult::Fixed {
+                reason: FixedFuReason::PinfuTsumo,
+                fu: 20
+            }
+        );
 
         let open = evaluate("45m456p678s22p", "6m", &["c234s"], &ctx, &rules).unwrap();
         assert_eq!(yaku_han(&open, Yaku::Pinfu), None);
         assert_eq!(yaku_han(&open, Yaku::MenzenTsumo), None);
         assert_eq!(fu_item(&open, FuReason::Tsumo), Some(2));
-        assert!(matches!(open.fu, FuResult::Calculated { raw: 22, rounded: 30, .. }));
+        assert!(matches!(
+            open.fu,
+            FuResult::Calculated {
+                raw: 22,
+                rounded: 30,
+                ..
+            }
+        ));
 
         ctx.method = AgariMethod::Ron;
         let open = evaluate("45m456p678s22p", "6m", &["c234s"], &ctx, &rules).unwrap();
@@ -661,9 +827,17 @@ pub(super) mod tests {
         for (mode, expected) in [(PairFu::Two, 2), (PairFu::Four, 4)] {
             rules.double_wind_pair_fu = mode;
             let info = evaluate("123m456m789p23s11z", "4s", &[], &ctx, &rules).unwrap();
-            assert_eq!(fu_item(&info, FuReason::ValuePair {
-                tile_type: TileType::EAST, round_wind: true, seat_wind: true,
-            }), Some(expected));
+            assert_eq!(
+                fu_item(
+                    &info,
+                    FuReason::ValuePair {
+                        tile_type: TileType::EAST,
+                        round_wind: true,
+                        seat_wind: true,
+                    }
+                ),
+                Some(expected)
+            );
             assert_eq!(yaku_han(&info, Yaku::Pinfu), None);
         }
         let info = evaluate("111z123m456p789s2p", "2p", &[], &ctx, &rules).unwrap();
@@ -687,15 +861,36 @@ pub(super) mod tests {
 
         let info = evaluate("22m333p444s666s77z", "2m", &[], &ctx, &rules).unwrap();
         assert_eq!(yaku_han(&info, Yaku::Sanankou), Some(2));
-        assert_eq!(fu_item(&info, FuReason::Triplet { tile_type: TileType::MAN_2, open: true }), Some(2));
+        assert_eq!(
+            fu_item(
+                &info,
+                FuReason::Triplet {
+                    tile_type: TileType::MAN_2,
+                    open: true
+                }
+            ),
+            Some(2)
+        );
         assert_eq!(fu_item(&info, FuReason::ClosedRon), Some(10));
 
         // 同一张三万可放入顺子或刻子。放进顺子能保留三个暗刻。
         ctx.riichi = AgariRiichi::None;
         let info = evaluate("33345m555p777s11z", "3m", &[], &ctx, &rules).unwrap();
-        assert_eq!(info.candidate.wait_kind(TileType::MAN_3), Some(WaitKind::Ryanmen));
+        assert_eq!(
+            info.candidate.wait_kind(TileType::MAN_3),
+            Some(WaitKind::Ryanmen)
+        );
         assert_eq!(yaku_han(&info, Yaku::Sanankou), Some(2));
-        assert_eq!(fu_item(&info, FuReason::Triplet { tile_type: TileType::MAN_3, open: false }), Some(4));
+        assert_eq!(
+            fu_item(
+                &info,
+                FuReason::Triplet {
+                    tile_type: TileType::MAN_3,
+                    open: false
+                }
+            ),
+            Some(4)
+        );
     }
 
     #[test]
@@ -739,7 +934,13 @@ pub(super) mod tests {
 
         let info = evaluate("11m44m22p55p33s66s7z", "7z", &[], &ctx, &rules).unwrap();
         assert_eq!(yaku_han(&info, Yaku::Chiitoitsu), Some(2));
-        assert_eq!(info.fu, FuResult::Fixed { reason: FixedFuReason::Chiitoitsu, fu: 25 });
+        assert_eq!(
+            info.fu,
+            FuResult::Fixed {
+                reason: FixedFuReason::Chiitoitsu,
+                fu: 25
+            }
+        );
 
         let info = evaluate("222m222p222s345m4z", "4z", &[], &ctx, &rules).unwrap();
         assert_eq!(yaku_han(&info, Yaku::SanshokuDoukou), Some(2));
@@ -787,11 +988,20 @@ pub(super) mod tests {
         }
 
         ctx.method = AgariMethod::Rinshan;
-        let info = evaluate("123m2z", "2z", &["a1111p", "m3333s", "k5555z"], &ctx, &rules).unwrap();
+        let info = evaluate(
+            "123m2z",
+            "2z",
+            &["a1111p", "m3333s", "k5555z"],
+            &ctx,
+            &rules,
+        )
+        .unwrap();
         assert_eq!(yaku_han(&info, Yaku::RinshanKaihou), Some(1));
         assert_eq!(yaku_han(&info, Yaku::Sankantsu), Some(2));
         for (tile_type, open, fu) in [
-            (TileType::PIN_1, false, 32), (TileType::SOU_3, true, 8), (TileType::HAKU, true, 16),
+            (TileType::PIN_1, false, 32),
+            (TileType::SOU_3, true, 8),
+            (TileType::HAKU, true, 16),
         ] {
             assert_eq!(fu_item(&info, FuReason::Kan { tile_type, open }), Some(fu));
         }
@@ -807,8 +1017,18 @@ pub(super) mod tests {
             TileType::SOU_6.with_copy(3).unwrap(),
         ];
         let info = evaluate("123m789p22s56s", "7s", &["m5555z"], &ctx, &rules).unwrap();
-        let HanResult::Regular { dora, .. } = info.han else { panic!("expected regular result") };
-        assert_eq!(dora, DoraHan { omote: 5, aka: 1, ura: 0, kita: 0 });
+        let HanResult::Regular { dora, .. } = info.han else {
+            panic!("expected regular result")
+        };
+        assert_eq!(
+            dora,
+            DoraHan {
+                omote: 5,
+                aka: 1,
+                ura: 0,
+                kita: 0
+            }
+        );
 
         // 赤五作为和牌张且有宝牌，仍须先有普通役。
         assert_eq!(
@@ -822,13 +1042,22 @@ pub(super) mod tests {
         let rules = rules();
         let ctx = context(AgariMethod::Ron);
         let info = evaluate("123456789m4456p", "4p", &[], &ctx, &rules).unwrap();
-        assert_eq!(info.candidate.wait_kind(TileType::PIN_4), Some(WaitKind::Ryanmen));
+        assert_eq!(
+            info.candidate.wait_kind(TileType::PIN_4),
+            Some(WaitKind::Ryanmen)
+        );
         assert_eq!(yaku_han(&info, Yaku::Pinfu), Some(1));
 
         let four = evaluate("333444m4456p", "4p", &["p222m"], &ctx, &rules).unwrap();
         let seven = evaluate("333444m4456p", "7p", &["p222m"], &ctx, &rules).unwrap();
-        assert_eq!(four.candidate.wait_kind(TileType::PIN_4), Some(WaitKind::Tanki));
-        assert_eq!(seven.candidate.wait_kind(TileType::PIN_7), Some(WaitKind::Ryanmen));
+        assert_eq!(
+            four.candidate.wait_kind(TileType::PIN_4),
+            Some(WaitKind::Tanki)
+        );
+        assert_eq!(
+            seven.candidate.wait_kind(TileType::PIN_7),
+            Some(WaitKind::Ryanmen)
+        );
         assert_eq!((four.base_points(), seven.base_points()), (320, 240));
     }
 
@@ -836,7 +1065,10 @@ pub(super) mod tests {
     fn first_draw_yakuman_require_consistent_first_turn_facts() {
         let rules = rules();
         let mut ctx = context(AgariMethod::FirstTsumo);
-        for (seat_wind, yakuman) in [(TileType::EAST, Yakuman::Tenhou), (TileType::WEST, Yakuman::Chiihou)] {
+        for (seat_wind, yakuman) in [
+            (TileType::EAST, Yakuman::Tenhou),
+            (TileType::WEST, Yakuman::Chiihou),
+        ] {
             ctx.seat_wind = seat_wind;
             let info = evaluate("123m456m789p123s2z", "2z", &[], &ctx, &rules).unwrap();
             assert_eq!(yakuman_value(&info, yakuman), Some(1));
@@ -858,12 +1090,35 @@ pub(super) mod tests {
         let mut rules = rules();
         let mut ctx = context(AgariMethod::FirstTsumo);
         for (before, win, scoring_tile, normal, special) in [
-            ("11999p999s33777z", "1p", TileType::WEST,
-                Yakuman::Suuankou { tanki: false }, Yakuman::Suuankou { tanki: true }),
-            ("119m19p19s123456z", "7z", TileType::MAN_1,
-                Yakuman::Kokushi { juusanmen_machi: false }, Yakuman::Kokushi { juusanmen_machi: true }),
-            ("1112234678999m", "5m", TileType::MAN_2,
-                Yakuman::Chuuren { kyuumen_machi: false }, Yakuman::Chuuren { kyuumen_machi: true }),
+            (
+                "11999p999s33777z",
+                "1p",
+                TileType::WEST,
+                Yakuman::Suuankou { tanki: false },
+                Yakuman::Suuankou { tanki: true },
+            ),
+            (
+                "119m19p19s123456z",
+                "7z",
+                TileType::MAN_1,
+                Yakuman::Kokushi {
+                    juusanmen_machi: false,
+                },
+                Yakuman::Kokushi {
+                    juusanmen_machi: true,
+                },
+            ),
+            (
+                "1112234678999m",
+                "5m",
+                TileType::MAN_2,
+                Yakuman::Chuuren {
+                    kyuumen_machi: false,
+                },
+                Yakuman::Chuuren {
+                    kyuumen_machi: true,
+                },
+            ),
         ] {
             ctx.seat_wind = TileType::EAST;
             rules.dealer_opening = DealerOpening::ActualDraw;
@@ -902,7 +1157,10 @@ pub(super) mod tests {
         assert_eq!(unstacked.scoring_tile, Some(TileType::WEST));
         assert_eq!(unstacked.base_points(), 16_000);
         assert_eq!(yakuman_value(&unstacked, Yakuman::Tenhou), None);
-        assert_eq!(yakuman_value(&unstacked, Yakuman::Suuankou { tanki: true }), Some(2));
+        assert_eq!(
+            yakuman_value(&unstacked, Yakuman::Suuankou { tanki: true }),
+            Some(2)
+        );
     }
 
     #[test]
@@ -920,11 +1178,24 @@ pub(super) mod tests {
             let ron = context(AgariMethod::Ron);
             let info = evaluate("19m19p19s1234567z", "1m", &[], &ron, &rules).unwrap();
             assert_eq!(
-                yakuman_value(&info, Yakuman::Kokushi { juusanmen_machi: true }),
+                yakuman_value(
+                    &info,
+                    Yakuman::Kokushi {
+                        juusanmen_machi: true
+                    }
+                ),
                 Some(if enabled { 2 } else { 1 })
             );
             let info = evaluate("119m19p19s123456z", "7z", &[], &ctx, &rules).unwrap();
-            assert_eq!(yakuman_value(&info, Yakuman::Kokushi { juusanmen_machi: false }), Some(1));
+            assert_eq!(
+                yakuman_value(
+                    &info,
+                    Yakuman::Kokushi {
+                        juusanmen_machi: false
+                    }
+                ),
+                Some(1)
+            );
         }
         assert_eq!(
             evaluate("123m456p789s46m22p", "5m", &[], &ctx, &rules),
@@ -942,14 +1213,36 @@ pub(super) mod tests {
             let ron = context(AgariMethod::Ron);
             let tsumo = context(AgariMethod::Tsumo);
             let info = evaluate("222m333p444s666s7z", "7z", &[], &ron, &rules).unwrap();
-            assert_eq!(yakuman_value(&info, Yakuman::Suuankou { tanki: true }), Some(multiplier));
+            assert_eq!(
+                yakuman_value(&info, Yakuman::Suuankou { tanki: true }),
+                Some(multiplier)
+            );
             let info = evaluate("22m333p444s666s77z", "2m", &[], &tsumo, &rules).unwrap();
-            assert_eq!(yakuman_value(&info, Yakuman::Suuankou { tanki: false }), Some(1));
+            assert_eq!(
+                yakuman_value(&info, Yakuman::Suuankou { tanki: false }),
+                Some(1)
+            );
 
             let info = evaluate("1112345678999m", "5m", &[], &ron, &rules).unwrap();
-            assert_eq!(yakuman_value(&info, Yakuman::Chuuren { kyuumen_machi: true }), Some(multiplier));
+            assert_eq!(
+                yakuman_value(
+                    &info,
+                    Yakuman::Chuuren {
+                        kyuumen_machi: true
+                    }
+                ),
+                Some(multiplier)
+            );
             let info = evaluate("1112234678999m", "5m", &[], &ron, &rules).unwrap();
-            assert_eq!(yakuman_value(&info, Yakuman::Chuuren { kyuumen_machi: false }), Some(1));
+            assert_eq!(
+                yakuman_value(
+                    &info,
+                    Yakuman::Chuuren {
+                        kyuumen_machi: false
+                    }
+                ),
+                Some(1)
+            );
         }
     }
 
@@ -976,8 +1269,13 @@ pub(super) mod tests {
         assert_eq!(yakuman_value(&info, Yakuman::Ryuuiisou), Some(1));
 
         let info = evaluate(
-            "7z", "7z", &["m1111m", "m2222p", "a3333s", "k4444z"], &ctx, &rules,
-        ).unwrap();
+            "7z",
+            "7z",
+            &["m1111m", "m2222p", "a3333s", "k4444z"],
+            &ctx,
+            &rules,
+        )
+        .unwrap();
         assert_eq!(yakuman_value(&info, Yakuman::Suukantsu), Some(1));
     }
 
@@ -991,7 +1289,10 @@ pub(super) mod tests {
             rules.stack_yakuman = true;
             let stacked = evaluate("111222333z5z", "5z", &["p444z"], &ctx, &rules).unwrap();
             let multiplier = if double { 2 } else { 1 };
-            assert_eq!(yakuman_value(&stacked, Yakuman::Daisuushii), Some(multiplier));
+            assert_eq!(
+                yakuman_value(&stacked, Yakuman::Daisuushii),
+                Some(multiplier)
+            );
             assert_eq!(yakuman_value(&stacked, Yakuman::Tsuuiisou), Some(1));
             assert_eq!(stacked.base_points(), 8000 * (u32::from(multiplier) + 1));
 
@@ -1000,7 +1301,10 @@ pub(super) mod tests {
             assert_eq!(
                 single.han,
                 HanResult::Yakuman {
-                    items: vec![YakumanItem { yakuman: Yakuman::Daisuushii, multiplier }],
+                    items: vec![YakumanItem {
+                        yakuman: Yakuman::Daisuushii,
+                        multiplier
+                    }],
                 }
             );
         }
@@ -1010,7 +1314,15 @@ pub(super) mod tests {
         let mut first = context(AgariMethod::FirstTsumo);
         first.seat_wind = TileType::EAST;
         let info = evaluate("1112345678999m", "5m", &[], &first, &rules).unwrap();
-        assert_eq!(yakuman_value(&info, Yakuman::Chuuren { kyuumen_machi: true }), Some(2));
+        assert_eq!(
+            yakuman_value(
+                &info,
+                Yakuman::Chuuren {
+                    kyuumen_machi: true
+                }
+            ),
+            Some(2)
+        );
         assert_eq!(yakuman_value(&info, Yakuman::Tenhou), None);
     }
 
@@ -1018,19 +1330,30 @@ pub(super) mod tests {
     fn renhou_is_an_independent_mangan_candidate() {
         let mut rules = rules();
         let mut ctx = context(AgariMethod::FirstRon);
-        ctx.dora_indicators.push(TileType::MAN_4.with_copy(3).unwrap());
+        ctx.dora_indicators
+            .push(TileType::MAN_4.with_copy(3).unwrap());
         rules.aka_dora = AkaDora::STANDARD_FOUR_PLAYER;
         rules.renhou_mangan = false;
         let bare = "123m456p789s46m22p";
-        assert_eq!(evaluate(bare, "5m", &[], &ctx, &rules), Err(AgariError::NoYaku));
+        assert_eq!(
+            evaluate(bare, "5m", &[], &ctx, &rules),
+            Err(AgariError::NoYaku)
+        );
 
         rules.renhou_mangan = true;
         let info = evaluate(bare, "5m", &[], &ctx, &rules).unwrap();
         assert_eq!(info.base_points(), 2000);
         assert_eq!(info.fu, FuResult::NotApplicable);
-        assert_eq!(info.han, HanResult::Regular {
-            yaku: vec![YakuItem { yaku: Yaku::Renhou, han: 5 }], dora: DoraHan::default(),
-        });
+        assert_eq!(
+            info.han,
+            HanResult::Regular {
+                yaku: vec![YakuItem {
+                    yaku: Yaku::Renhou,
+                    han: 5
+                }],
+                dora: DoraHan::default(),
+            }
+        );
 
         let higher = evaluate("1122334455667m", "7m", &[], &ctx, &rules).unwrap();
         assert!(higher.base_points() > 2000);
@@ -1040,7 +1363,10 @@ pub(super) mod tests {
         assert!(matches!(natural.han, HanResult::Yakuman { .. }));
 
         ctx.seat_wind = TileType::EAST;
-        assert_eq!(evaluate(bare, "5m", &[], &ctx, &rules), Err(AgariError::ForbiddenMethod(ctx.method)));
+        assert_eq!(
+            evaluate(bare, "5m", &[], &ctx, &rules),
+            Err(AgariError::ForbiddenMethod(ctx.method))
+        );
     }
 
     #[test]
@@ -1053,10 +1379,22 @@ pub(super) mod tests {
 
         // 单测直接构造计价输入，使平手次序独立于某副实牌能否恰好同时产生这两个翻符组合。
         let regular = |han: u8| HanResult::Regular {
-            yaku: vec![YakuItem { yaku: Yaku::Riichi, han: 1 }],
-            dora: DoraHan { omote: han - 1, aka: 0, ura: 0, kita: 0 },
+            yaku: vec![YakuItem {
+                yaku: Yaku::Riichi,
+                han: 1,
+            }],
+            dora: DoraHan {
+                omote: han - 1,
+                aka: 0,
+                ura: 0,
+                kita: 0,
+            },
         };
-        let fu = |value| FuResult::Calculated { items: Vec::new(), raw: value, rounded: value };
+        let fu = |value| FuResult::Calculated {
+            items: Vec::new(),
+            raw: value,
+            rounded: value,
+        };
 
         let mut best = None;
         consider(&mut best, &candidates[0], regular(3), fu(60), &rules);
@@ -1074,9 +1412,18 @@ pub(super) mod tests {
             consider(&mut best, candidate, regular(13), fu(30), &rules);
         }
         assert_eq!(best.as_ref().unwrap().candidate, candidates[0]);
-        consider(&mut best, &candidates[1], HanResult::Yakuman {
-            items: vec![YakumanItem { yakuman: Yakuman::Daisangen, multiplier: 1 }],
-        }, FuResult::NotApplicable, &rules);
+        consider(
+            &mut best,
+            &candidates[1],
+            HanResult::Yakuman {
+                items: vec![YakumanItem {
+                    yakuman: Yakuman::Daisangen,
+                    multiplier: 1,
+                }],
+            },
+            FuResult::NotApplicable,
+            &rules,
+        );
         assert!(matches!(best.unwrap().han, HanResult::Yakuman { .. }));
     }
 
@@ -1086,36 +1433,68 @@ pub(super) mod tests {
         let mut ctx = context(AgariMethod::Ron);
         let (hand, melds, win) = fixture("123m456p789s46m22p", "5m", &[]);
         let duplicate = hand.tiles()[0];
-        assert_eq!(agari_info(&hand, &melds, duplicate, &ctx, &rules),
-            Err(AgariError::InvalidInput(AgariInputError::DuplicateTile(duplicate))));
-        assert_eq!(agari_info(&hand, &melds, win, &ctx, &rules), Err(AgariError::NoYaku));
-        assert_eq!(evaluate("123m456p789s46m22p", "7z", &[], &ctx, &rules), Err(AgariError::NotComplete));
+        assert_eq!(
+            agari_info(&hand, &melds, duplicate, &ctx, &rules),
+            Err(AgariError::InvalidInput(AgariInputError::DuplicateTile(
+                duplicate
+            )))
+        );
+        assert_eq!(
+            agari_info(&hand, &melds, win, &ctx, &rules),
+            Err(AgariError::NoYaku)
+        );
+        assert_eq!(
+            evaluate("123m456p789s46m22p", "7z", &[], &ctx, &rules),
+            Err(AgariError::NotComplete)
+        );
 
         let (short, _, _) = fixture("12m", "3m", &[]);
-        assert_eq!(agari_info(&short, &melds, win, &ctx, &rules),
-            Err(AgariError::InvalidInput(AgariInputError::TileCount { concealed: 2, melds: 0 })));
+        assert_eq!(
+            agari_info(&short, &melds, win, &ctx, &rules),
+            Err(AgariError::InvalidInput(AgariInputError::TileCount {
+                concealed: 2,
+                melds: 0
+            }))
+        );
 
         ctx.round_wind = TileType::HAKU;
-        assert_eq!(agari_info(&hand, &melds, win, &ctx, &rules),
-            Err(AgariError::InvalidInput(AgariInputError::RoundWind(TileType::HAKU))));
+        assert_eq!(
+            agari_info(&hand, &melds, win, &ctx, &rules),
+            Err(AgariError::InvalidInput(AgariInputError::RoundWind(
+                TileType::HAKU
+            )))
+        );
         ctx.round_wind = TileType::EAST;
         ctx.seat_wind = TileType::MAN_1;
-        assert_eq!(agari_info(&hand, &melds, win, &ctx, &rules),
-            Err(AgariError::InvalidInput(AgariInputError::SeatWind(TileType::MAN_1))));
+        assert_eq!(
+            agari_info(&hand, &melds, win, &ctx, &rules),
+            Err(AgariError::InvalidInput(AgariInputError::SeatWind(
+                TileType::MAN_1
+            )))
+        );
 
         ctx = context(AgariMethod::Rinshan);
-        assert_eq!(agari_info(&hand, &melds, win, &ctx, &rules), Err(AgariError::ForbiddenMethod(ctx.method)));
+        assert_eq!(
+            agari_info(&hand, &melds, win, &ctx, &rules),
+            Err(AgariError::ForbiddenMethod(ctx.method))
+        );
 
         ctx = context(AgariMethod::Ron);
         ctx.riichi = AgariRiichi::Normal { ippatsu: false };
-        assert_eq!(evaluate("45m456p678s22p", "6m", &["c234s"], &ctx, &rules),
-            Err(AgariError::InvalidInput(AgariInputError::OpenRiichi)));
+        assert_eq!(
+            evaluate("45m456p678s22p", "6m", &["c234s"], &ctx, &rules),
+            Err(AgariError::InvalidInput(AgariInputError::OpenRiichi))
+        );
 
         let (open_hand, calls, _) = fixture("45m456p678s22p", "6m", &["c234s"]);
         let duplicate = calls.as_slice()[0].started_by();
         ctx.riichi = AgariRiichi::None;
-        assert_eq!(agari_info(&open_hand, &calls, duplicate, &ctx, &rules),
-            Err(AgariError::InvalidInput(AgariInputError::DuplicateTile(duplicate))));
+        assert_eq!(
+            agari_info(&open_hand, &calls, duplicate, &ctx, &rules),
+            Err(AgariError::InvalidInput(AgariInputError::DuplicateTile(
+                duplicate
+            )))
+        );
     }
 
     #[test]
@@ -1130,19 +1509,33 @@ pub(super) mod tests {
             (vec![], vec![indicator, indicator], indicator),
             (vec![indicator], vec![indicator], indicator),
             (vec![hand.tiles()[0]], vec![], hand.tiles()[0]),
-            (vec![], vec![melds.as_slice()[0].started_by()], melds.as_slice()[0].started_by()),
+            (
+                vec![],
+                vec![melds.as_slice()[0].started_by()],
+                melds.as_slice()[0].started_by(),
+            ),
             (vec![], vec![win], win),
         ] {
             let mut ctx = context(AgariMethod::Ron);
             ctx.dora_indicators = omote;
             ctx.ura_indicators = ura;
-            assert_eq!(agari_info(&hand, &melds, win, &ctx, &rules),
-                Err(AgariError::InvalidInput(AgariInputError::DuplicateTile(duplicate))));
+            assert_eq!(
+                agari_info(&hand, &melds, win, &ctx, &rules),
+                Err(AgariError::InvalidInput(AgariInputError::DuplicateTile(
+                    duplicate
+                )))
+            );
         }
         let mut ctx = context(AgariMethod::Ron);
         ctx.dora_indicators = vec![indicator, other_copy];
         let info = agari_info(&hand, &melds, win, &ctx, &rules).unwrap();
-        assert!(matches!(info.han, HanResult::Regular { dora: DoraHan { omote: 2, .. }, .. }));
+        assert!(matches!(
+            info.han,
+            HanResult::Regular {
+                dora: DoraHan { omote: 2, .. },
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -1151,10 +1544,18 @@ pub(super) mod tests {
         rules.kokushi_rob_ankan = true;
         for method in [AgariMethod::RobAnkan, AgariMethod::RobKakan] {
             let ctx = context(method);
-            assert_eq!(evaluate("19m19p19s1234567z", "1m", &[], &ctx, &rules),
-                Err(AgariError::InvalidInput(AgariInputError::RobbedKanTileConflict(TileType::MAN_1))));
-            assert_eq!(evaluate("123m456p46s22p", "5s", &["p555s"], &ctx, &rules),
-                Err(AgariError::InvalidInput(AgariInputError::RobbedKanTileConflict(TileType::SOU_5))));
+            assert_eq!(
+                evaluate("19m19p19s1234567z", "1m", &[], &ctx, &rules),
+                Err(AgariError::InvalidInput(
+                    AgariInputError::RobbedKanTileConflict(TileType::MAN_1)
+                ))
+            );
+            assert_eq!(
+                evaluate("123m456p46s22p", "5s", &["p555s"], &ctx, &rules),
+                Err(AgariError::InvalidInput(
+                    AgariInputError::RobbedKanTileConflict(TileType::SOU_5)
+                ))
+            );
 
             for ura in [false, true] {
                 let mut ctx = context(method);
@@ -1164,8 +1565,12 @@ pub(super) mod tests {
                 } else {
                     ctx.dora_indicators.push(indicator);
                 }
-                assert_eq!(evaluate("119m19p19s123456z", "7z", &[], &ctx, &rules),
-                    Err(AgariError::InvalidInput(AgariInputError::RobbedKanTileConflict(TileType::CHUN))));
+                assert_eq!(
+                    evaluate("119m19p19s123456z", "7z", &[], &ctx, &rules),
+                    Err(AgariError::InvalidInput(
+                        AgariInputError::RobbedKanTileConflict(TileType::CHUN)
+                    ))
+                );
             }
         }
     }
@@ -1178,7 +1583,9 @@ pub(super) mod tests {
         let calls = ["a1111p"];
         let mut ctx = context(AgariMethod::Rinshan);
         ctx.riichi = AgariRiichi::Normal { ippatsu: true };
-        let invalid = Err(AgariError::InvalidInput(AgariInputError::InconsistentIppatsu));
+        let invalid = Err(AgariError::InvalidInput(
+            AgariInputError::InconsistentIppatsu,
+        ));
         assert_eq!(evaluate(before, "6m", &calls, &ctx, &rules), invalid);
         ctx.method = AgariMethod::Ron;
         ctx.riichi = AgariRiichi::Double { ippatsu: true };
@@ -1199,7 +1606,13 @@ pub(super) mod tests {
             serde_json::from_str(r#"{"omote":255,"aka":255,"ura":255,"kita":4}"#).unwrap();
         assert_eq!(dora.total(), 769);
         let han = HanResult::Regular {
-            yaku: vec![YakuItem { yaku: Yaku::Riichi, han: 255 }; 257],
+            yaku: vec![
+                YakuItem {
+                    yaku: Yaku::Riichi,
+                    han: 255
+                };
+                257
+            ],
             dora,
         };
         assert_eq!(han.total_han(), Some(66_304));
@@ -1228,9 +1641,19 @@ pub(super) mod tests {
         assert_eq!(yaku_han(&info, Yaku::MenzenTsumo), Some(1));
         assert_eq!(yaku_han(&info, Yaku::RinshanKaihou), Some(1));
         assert_eq!(yaku_han(&info, Yaku::Tanyao), Some(1));
-        let HanResult::Regular { dora, .. } = info.han else { panic!("expected regular") };
+        let HanResult::Regular { dora, .. } = info.han else {
+            panic!("expected regular")
+        };
         // omote: west->north hits 2 kita; aka: 5p#0 = 1; kita = 2
-        assert_eq!(dora, DoraHan { omote: 2, aka: 1, ura: 0, kita: 2 });
+        assert_eq!(
+            dora,
+            DoraHan {
+                omote: 2,
+                aka: 1,
+                ura: 0,
+                kita: 2
+            }
+        );
 
         // 清一色 + 拔北（拔北不计入手牌牌型）。
         let chinitsu = evaluate("2233445678999p", "7p", &[], &ctx, &sanma_rules).unwrap();
@@ -1251,7 +1674,9 @@ pub(super) mod tests {
         bad_seat.seat_wind = TileType::NORTH;
         assert_eq!(
             evaluate("111m999m234p567s4z", "4z", &[], &bad_seat, &sanma_rules),
-            Err(AgariError::InvalidInput(AgariInputError::SeatWind(TileType::NORTH)))
+            Err(AgariError::InvalidInput(AgariInputError::SeatWind(
+                TileType::NORTH
+            )))
         );
 
         let mut bad_tile = ctx.clone();
@@ -1259,14 +1684,18 @@ pub(super) mod tests {
         bad_tile.kita.clear();
         assert!(matches!(
             evaluate("123m456p789s234s1z", "1z", &[], &bad_tile, &sanma_rules),
-            Err(AgariError::InvalidInput(AgariInputError::TileOutsideMode(_)))
+            Err(AgariError::InvalidInput(AgariInputError::TileOutsideMode(
+                _
+            )))
         ));
 
         let mut bad_rob = ctx.clone();
         bad_rob.kita.clear();
         assert_eq!(
             evaluate("111m999m234p567s1z", "1z", &[], &bad_rob, &sanma_rules),
-            Err(AgariError::InvalidInput(AgariInputError::RobbedKitaNotNorth(TileType::EAST)))
+            Err(AgariError::InvalidInput(
+                AgariInputError::RobbedKitaNotNorth(TileType::EAST)
+            ))
         );
 
         let mut bad_first = ctx.clone();
@@ -1282,7 +1711,9 @@ pub(super) mod tests {
         bad_double.riichi = AgariRiichi::Double { ippatsu: true };
         assert_eq!(
             evaluate("111m999m234p567s1z", "1z", &[], &bad_double, &sanma_rules),
-            Err(AgariError::InvalidInput(AgariInputError::InconsistentIppatsu))
+            Err(AgariError::InvalidInput(
+                AgariInputError::InconsistentIppatsu
+            ))
         );
 
         let mut disabled_kita = sanma_rules;
@@ -1294,7 +1725,13 @@ pub(super) mod tests {
         let mut rob_disabled = ctx.clone();
         rob_disabled.kita.clear();
         assert_eq!(
-            evaluate("111m999m234p567s4z", "4z", &[], &rob_disabled, &disabled_kita),
+            evaluate(
+                "111m999m234p567s4z",
+                "4z",
+                &[],
+                &rob_disabled,
+                &disabled_kita
+            ),
             Err(AgariError::ForbiddenMethod(AgariMethod::RobKita))
         );
     }
@@ -1305,7 +1742,10 @@ pub(super) mod tests {
         let ctx = context(AgariMethod::Ron);
         let info = evaluate("123456789m4456p", "4p", &[], &ctx, &rules).unwrap();
         let value = serde_json::to_value(&info).unwrap();
-        assert_eq!(serde_json::from_value::<AgariInfo>(value.clone()).unwrap(), info);
+        assert_eq!(
+            serde_json::from_value::<AgariInfo>(value.clone()).unwrap(),
+            info
+        );
         let mut invalid = value;
         invalid["extra"] = serde_json::json!(true);
         assert!(serde_json::from_value::<AgariInfo>(invalid).is_err());
@@ -1315,6 +1755,7 @@ pub(super) mod tests {
         assert!(serde_json::from_value::<AgariContext>(value).is_err());
         assert!(serde_json::from_value::<AgariRiichi>(
             serde_json::json!({"normal": {"ippatsu": false, "extra": true}})
-        ).is_err());
+        )
+        .is_err());
     }
 }

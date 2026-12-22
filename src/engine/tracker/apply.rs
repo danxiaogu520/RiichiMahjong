@@ -120,7 +120,7 @@ impl EventTracker {
             }
         }
         let players = hands.map(|(hand, concealed_count)| TrackedPlayer {
-            partial:Vec::new(),
+            partial: Vec::new(),
             hand,
             concealed_count,
             melds: Melds::default(),
@@ -140,13 +140,14 @@ impl EventTracker {
             honba,
             dealer,
             players,
-            settlement_started:false, missing_payment:false,
+            settlement_started: false,
+            missing_payment: false,
             dora_indicators: vec![initial_dora_indicator],
             live_remaining,
             rinshan_remaining: mode.rinshan_count(),
             turn,
             opening_uninterrupted: true,
-            submitted: SeatMap::filled(mode,false),
+            submitted: SeatMap::filled(mode, false),
             locks: SeatMap::from_fn(mode, |_| None),
             pending_draw: None,
             pending_riichi_declaration: None,
@@ -203,7 +204,7 @@ impl EventTracker {
         if clear_on_draw {
             player.furiten.temporary = false;
         }
-        round.submitted=SeatMap::filled(round.players.mode(),false);
+        round.submitted = SeatMap::filled(round.players.mode(), false);
         round.locks = SeatMap::from_fn(round.players.mode(), |_| None);
         round.turn = TrackedTurn::AfterDraw {
             seat,
@@ -309,7 +310,7 @@ impl EventTracker {
             player.furiten.temporary = false;
         }
         recompute_discard_furiten(player, policy, tile_set);
-        round.submitted=SeatMap::filled(round.players.mode(),false);
+        round.submitted = SeatMap::filled(round.players.mode(), false);
         round.locks = SeatMap::from_fn(round.players.mode(), |_| None);
         round.turn = TrackedTurn::OfferedDiscard {
             seat,

@@ -13,13 +13,25 @@ pub struct HonbaRules {
 
 impl HonbaRules {
     /// Standard 4-player: 300 per honba on ron, 100 per payer on tsumo (300 total).
-    pub const STANDARD_FOUR_PLAYER: Self = Self { ron: 300, tsumo_per_payer: 100 };
+    pub const STANDARD_FOUR_PLAYER: Self = Self {
+        ron: 300,
+        tsumo_per_payer: 100,
+    };
     /// Online 3-player (Tenhou / Mahjong Soul / Riichi City): 200 on ron, 100 per payer on tsumo (200 total).
-    pub const STANDARD_THREE_PLAYER: Self = Self { ron: 200, tsumo_per_payer: 100 };
+    pub const STANDARD_THREE_PLAYER: Self = Self {
+        ron: 200,
+        tsumo_per_payer: 100,
+    };
     /// Asymmetric 3-player: 300 on ron, 100 per payer on tsumo.
-    pub const THREE_PLAYER_RON_300_TSUMO_100: Self = Self { ron: 300, tsumo_per_payer: 100 };
+    pub const THREE_PLAYER_RON_300_TSUMO_100: Self = Self {
+        ron: 300,
+        tsumo_per_payer: 100,
+    };
     /// Parlor 3-player: 1,000 per honba (500 per payer on tsumo).
-    pub const THREE_PLAYER_1000: Self = Self { ron: 1_000, tsumo_per_payer: 500 };
+    pub const THREE_PLAYER_1000: Self = Self {
+        ron: 1_000,
+        tsumo_per_payer: 500,
+    };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

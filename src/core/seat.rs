@@ -102,17 +102,12 @@ impl<T> SeatMap<T> {
 
     pub fn from_fn(mode: GameMode, mut f: impl FnMut(Seat) -> T) -> Self {
         match mode {
-            GameMode::ThreePlayer => Self::new_three([
-                f(Seat::EAST),
-                f(Seat::SOUTH),
-                f(Seat::WEST),
-            ]),
-            GameMode::FourPlayer => Self::new_four([
-                f(Seat::EAST),
-                f(Seat::SOUTH),
-                f(Seat::WEST),
-                f(Seat::NORTH),
-            ]),
+            GameMode::ThreePlayer => {
+                Self::new_three([f(Seat::EAST), f(Seat::SOUTH), f(Seat::WEST)])
+            }
+            GameMode::FourPlayer => {
+                Self::new_four([f(Seat::EAST), f(Seat::SOUTH), f(Seat::WEST), f(Seat::NORTH)])
+            }
         }
     }
 
@@ -193,11 +188,9 @@ impl<T> SeatMap<T> {
 
     pub fn map_with_seat<U>(self, mut f: impl FnMut(Seat, T) -> U) -> SeatMap<U> {
         match self.0 {
-            SeatMapInner::Three([a, b, c]) => SeatMap::new_three([
-                f(Seat::EAST, a),
-                f(Seat::SOUTH, b),
-                f(Seat::WEST, c),
-            ]),
+            SeatMapInner::Three([a, b, c]) => {
+                SeatMap::new_three([f(Seat::EAST, a), f(Seat::SOUTH, b), f(Seat::WEST, c)])
+            }
             SeatMapInner::Four([a, b, c, d]) => SeatMap::new_four([
                 f(Seat::EAST, a),
                 f(Seat::SOUTH, b),
@@ -242,7 +235,8 @@ impl<T> Index<Seat> for SeatMap<T> {
 
 impl<T> IndexMut<Seat> for SeatMap<T> {
     fn index_mut(&mut self, seat: Seat) -> &mut Self::Output {
-        self.get_mut(seat).expect("seat is active in this game mode")
+        self.get_mut(seat)
+            .expect("seat is active in this game mode")
     }
 }
 
@@ -277,7 +271,10 @@ mod tests {
                 for (distance, &expected_wind) in seats.iter().enumerate() {
                     let other = seats[(index + distance) % n];
                     assert_eq!(other.distance_from_in(seat, mode), distance as u8);
-                    assert_eq!(other.seat_wind_in(seat, mode), expected_wind.wind_tile_type());
+                    assert_eq!(
+                        other.seat_wind_in(seat, mode),
+                        expected_wind.wind_tile_type()
+                    );
                 }
             }
             assert_eq!(Seat::from_index_in(n, mode), None);
@@ -302,11 +299,17 @@ mod tests {
         let four = SeatMap::filled(GameMode::FourPlayer, 25_000);
         assert_eq!(four.mode(), GameMode::FourPlayer);
         assert_eq!(four[Seat::NORTH], 25_000);
-        assert_eq!(serde_json::to_string(&four).unwrap(), "[25000,25000,25000,25000]");
+        assert_eq!(
+            serde_json::to_string(&four).unwrap(),
+            "[25000,25000,25000,25000]"
+        );
         assert_round_trip(&four);
 
         for invalid in ["[]", "[1]", "[1,2]", "[1,2,3,4,5]"] {
-            assert!(serde_json::from_str::<SeatMap<i32>>(invalid).is_err(), "{invalid}");
+            assert!(
+                serde_json::from_str::<SeatMap<i32>>(invalid).is_err(),
+                "{invalid}"
+            );
         }
     }
 

@@ -16,10 +16,7 @@ pub struct DoraHan {
 
 impl DoraHan {
     pub fn total(&self) -> u16 {
-        u16::from(self.omote)
-            + u16::from(self.aka)
-            + u16::from(self.ura)
-            + u16::from(self.kita)
+        u16::from(self.omote) + u16::from(self.aka) + u16::from(self.ura) + u16::from(self.kita)
     }
 }
 
@@ -72,7 +69,12 @@ pub(super) fn count_dora(
     DoraHan {
         omote: indicator_han(tiles, context.kita, context.dora_indicators, tile_set),
         aka: tiles.iter().filter(|tile| rules.is_aka(**tile)).count() as u8,
-        ura: indicator_han(tiles, context.kita, &context.ura_indicators[..ura_count], tile_set),
+        ura: indicator_han(
+            tiles,
+            context.kita,
+            &context.ura_indicators[..ura_count],
+            tile_set,
+        ),
         kita: context.kita.len() as u8,
     }
 }
@@ -102,15 +104,30 @@ mod tests {
         for suit in [Suit::Man, Suit::Pin, Suit::Sou, Suit::Wind, Suit::Dragon] {
             let types: Vec<_> = suit.tile_types().collect();
             for (i, &kind) in types.iter().enumerate() {
-                assert_eq!(dora_from_indicator(kind, TileSet::FourPlayer), types[(i + 1) % types.len()]);
+                assert_eq!(
+                    dora_from_indicator(kind, TileSet::FourPlayer),
+                    types[(i + 1) % types.len()]
+                );
             }
         }
 
         // 三麻下 1m 与 9m 互为指示牌与宝牌，其余花色同四麻（西 -> 北）。
-        assert_eq!(dora_from_indicator(TileType::MAN_1, TileSet::ThreePlayer), TileType::MAN_9);
-        assert_eq!(dora_from_indicator(TileType::MAN_9, TileSet::ThreePlayer), TileType::MAN_1);
-        assert_eq!(dora_from_indicator(TileType::PIN_9, TileSet::ThreePlayer), TileType::PIN_1);
-        assert_eq!(dora_from_indicator(TileType::WEST, TileSet::ThreePlayer), TileType::NORTH);
+        assert_eq!(
+            dora_from_indicator(TileType::MAN_1, TileSet::ThreePlayer),
+            TileType::MAN_9
+        );
+        assert_eq!(
+            dora_from_indicator(TileType::MAN_9, TileSet::ThreePlayer),
+            TileType::MAN_1
+        );
+        assert_eq!(
+            dora_from_indicator(TileType::PIN_9, TileSet::ThreePlayer),
+            TileType::PIN_1
+        );
+        assert_eq!(
+            dora_from_indicator(TileType::WEST, TileSet::ThreePlayer),
+            TileType::NORTH
+        );
     }
 
     #[test]
@@ -140,7 +157,15 @@ mod tests {
         ] {
             rules.ura_dora = mode;
             let dora = count_dora(&tiles, &AgariContextView::from(&context), &rules);
-            assert_eq!(dora, DoraHan { omote: 4, aka: 1, ura: expected, kita: 0 });
+            assert_eq!(
+                dora,
+                DoraHan {
+                    omote: 4,
+                    aka: 1,
+                    ura: expected,
+                    kita: 0
+                }
+            );
             assert_eq!(dora.total(), 5 + u16::from(expected));
         }
 
@@ -148,7 +173,12 @@ mod tests {
         rules.aka_dora = AkaDora::Disabled;
         assert_eq!(
             count_dora(&tiles, &AgariContextView::from(&context), &rules),
-            DoraHan { omote: 4, aka: 0, ura: 0, kita: 0 }
+            DoraHan {
+                omote: 4,
+                aka: 0,
+                ura: 0,
+                kita: 0
+            }
         );
     }
 
@@ -172,10 +202,16 @@ mod tests {
         };
         let mut rules = GameConfig::majsoul(GameMode::ThreePlayer, GameLength::Hanchan).agari;
         rules.aka_dora = AkaDora::THREE_PLAYER_FOUR_RED;
-        assert_eq!(count_dora(&tiles, &AgariContextView::from(&context), &rules).aka, 3);
+        assert_eq!(
+            count_dora(&tiles, &AgariContextView::from(&context), &rules).aka,
+            3
+        );
 
         rules.aka_dora = AkaDora::Custom(AkaTileSet::EMPTY.with(copy(TileType::PIN_3, 0)));
-        assert_eq!(count_dora(&tiles, &AgariContextView::from(&context), &rules).aka, 1);
+        assert_eq!(
+            count_dora(&tiles, &AgariContextView::from(&context), &rules).aka,
+            1
+        );
     }
 
     #[test]
@@ -201,7 +237,15 @@ mod tests {
         // aka: 5p#0 = 1
         // ura: west->north (1 in hand + 2 in kita = 3) = 3
         // kita: 2
-        assert_eq!(dora, DoraHan { omote: 4, aka: 1, ura: 3, kita: 2 });
+        assert_eq!(
+            dora,
+            DoraHan {
+                omote: 4,
+                aka: 1,
+                ura: 3,
+                kita: 2
+            }
+        );
         assert_eq!(dora.total(), 10);
     }
 }

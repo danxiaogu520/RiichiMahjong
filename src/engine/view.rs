@@ -91,7 +91,14 @@ impl PlayerView {
 
     pub(crate) fn unseen_tiles(&self) -> Option<Vec<Tile>> {
         let seen = self.visible_set()?;
-        Some(self.config.mode.tile_set().tiles().filter(|&t| !seen.contains(t)).collect())
+        Some(
+            self.config
+                .mode
+                .tile_set()
+                .tiles()
+                .filter(|&t| !seen.contains(t))
+                .collect(),
+        )
     }
 
     fn visible_set(&self) -> Option<VisibleTiles> {

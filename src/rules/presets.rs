@@ -391,7 +391,15 @@ fn hanchan_4p(
     end: EndRules,
     ranking: RankingRules,
 ) -> GameConfig {
-    four_player(GameLength::Hanchan, starting_points, agari, play, settlement, end, ranking)
+    four_player(
+        GameLength::Hanchan,
+        starting_points,
+        agari,
+        play,
+        settlement,
+        end,
+        ranking,
+    )
 }
 
 impl GameConfig {
@@ -453,7 +461,11 @@ impl GameConfig {
                 MAJSOUL_PLAY,
                 MAJSOUL_SETTLEMENT,
                 RANKED_END,
-                fixed_ranking_4p(25_000, [15_000, 5_000, -5_000, -15_000], RankTies::SeatOrder),
+                fixed_ranking_4p(
+                    25_000,
+                    [15_000, 5_000, -5_000, -15_000],
+                    RankTies::SeatOrder,
+                ),
             ),
             GameMode::ThreePlayer => three_player(
                 length,
@@ -513,7 +525,11 @@ impl GameConfig {
                     ..MAJSOUL_SETTLEMENT
                 },
                 RANKED_END,
-                fixed_ranking_4p(30_000, [40_000, 10_000, -10_000, -20_000], RankTies::SeatOrder),
+                fixed_ranking_4p(
+                    30_000,
+                    [40_000, 10_000, -10_000, -20_000],
+                    RankTies::SeatOrder,
+                ),
             ),
             GameMode::ThreePlayer => three_player(
                 length,
@@ -556,7 +572,11 @@ impl GameConfig {
                     ..MAJSOUL_SETTLEMENT
                 },
                 RANKED_END,
-                fixed_ranking_4p(30_000, [50_000, 10_000, -10_000, -30_000], RankTies::SeatOrder),
+                fixed_ranking_4p(
+                    30_000,
+                    [50_000, 10_000, -10_000, -30_000],
+                    RankTies::SeatOrder,
+                ),
             ),
             GameMode::ThreePlayer => three_player(
                 length,
@@ -906,7 +926,8 @@ mod tests {
                 assert_eq!(config.length, length);
                 assert_eq!(config.validate(), Ok(()), "{preset:?} {length:?}");
                 let json = serde_json::to_string(&config).expect("serialize 3p config");
-                let restored: GameConfig = serde_json::from_str(&json).expect("deserialize 3p config");
+                let restored: GameConfig =
+                    serde_json::from_str(&json).expect("deserialize 3p config");
                 assert_eq!(restored, config, "{preset:?} {length:?}");
                 assert_eq!(restored.validate(), Ok(()), "{preset:?} {length:?}");
             }
@@ -919,8 +940,8 @@ mod tests {
             let name = four_player_name(preset);
             let config = GameConfig::from_preset(preset.into(), GameLength::Hanchan);
             let double = matches!(name, "majsoul" | "riichi_city");
-            let kazoe_yakuman =
-                online(name) || matches!(name, "jpml_official" | "rmu_a" | "rmu_b" | "rmu_m" | "wrc");
+            let kazoe_yakuman = online(name)
+                || matches!(name, "jpml_official" | "rmu_a" | "rmu_b" | "rmu_m" | "wrc");
             let expected = AgariRules {
                 open_tanyao: true,
                 ippatsu: !no_kan_dora(name),
@@ -954,7 +975,11 @@ mod tests {
                 } else {
                     DealerOpening::ActualDraw
                 },
-                double_wind_pair_fu: if online(name) { PairFu::Four } else { PairFu::Two },
+                double_wind_pair_fu: if online(name) {
+                    PairFu::Four
+                } else {
+                    PairFu::Two
+                },
                 ryuuiisou_requires_hatsu: false,
                 kokushi_rob_ankan: double || name == "ema",
                 renhou_mangan: matches!(name, "wrc" | "ema"),
@@ -997,7 +1022,11 @@ mod tests {
                 _ => RiichiAnkan::KeepShape,
             };
             let expected = PlayRules {
-                ron: if ranked || name == "ema" { RonClaims::Multiple } else { RonClaims::HeadBump },
+                ron: if ranked || name == "ema" {
+                    RonClaims::Multiple
+                } else {
+                    RonClaims::HeadBump
+                },
                 kan_dora,
                 kuikae: if name == "saikouisen_classic" || mu(name) {
                     KuikaeBan::Disabled
@@ -1014,7 +1043,8 @@ mod tests {
                 } else {
                     TenpaiTiles::IncludeOwnMelds
                 },
-                temporary_furiten_end: if matches!(name, "majsoul" | "riichi_city" | "wrc" | "ema") {
+                temporary_furiten_end: if matches!(name, "majsoul" | "riichi_city" | "wrc" | "ema")
+                {
                     FuritenEnd::OwnDrawOrCall
                 } else {
                     FuritenEnd::OwnDiscard
@@ -1039,7 +1069,11 @@ mod tests {
             let ranked = online(name);
 
             assert_eq!(config.settlement.nagashi_mangan, ranked, "{name}");
-            let noten_pool = if matches!(name, "saikouisen_classic" | "mu_league") { 0 } else { 3_000 };
+            let noten_pool = if matches!(name, "saikouisen_classic" | "mu_league") {
+                0
+            } else {
+                3_000
+            };
             assert_eq!(config.settlement.noten_pool, noten_pool, "{name}");
             assert_eq!(
                 config.settlement.honba,
@@ -1047,7 +1081,11 @@ mod tests {
                 "{name}"
             );
 
-            let stop = if ranked { DealerStop::FirstAtTarget } else { DealerStop::Disabled };
+            let stop = if ranked {
+                DealerStop::FirstAtTarget
+            } else {
+                DealerStop::Disabled
+            };
             let expected_end = EndRules {
                 repeat_on_dealer_agari: true,
                 exhaustive_repeat: if name == "saikouisen_classic" {
@@ -1056,10 +1094,17 @@ mod tests {
                     DealerRepeat::IfTenpai
                 },
                 repeat_on_abortive_draw: ranked,
-                tobi: if ranked { Tobi::BelowZero } else { Tobi::Disabled },
+                tobi: if ranked {
+                    Tobi::BelowZero
+                } else {
+                    Tobi::Disabled
+                },
                 target_points: ranked.then_some(30_000),
                 extend_one_wind: ranked,
-                last_dealer: LastDealerRules { on_agari: stop, on_tenpai: stop },
+                last_dealer: LastDealerRules {
+                    on_agari: stop,
+                    on_tenpai: stop,
+                },
                 final_riichi_sticks: match name {
                     _ if ranked => FinalRiichiSticks::FirstBySeat,
                     "m_league" => FinalRiichiSticks::ShareFirst(RiichiStickSplit::ByStick),
@@ -1082,7 +1127,9 @@ mod tests {
                 "majsoul" | "rmu_a" | "rmu_b" | "wrc" | "ema" => {
                     PlacementBonus::Fixed(PlacementRow::Four([15_000, 5_000, -5_000, -15_000]))
                 }
-                "tenhou" => PlacementBonus::Fixed(PlacementRow::Four([40_000, 10_000, -10_000, -20_000])),
+                "tenhou" => {
+                    PlacementBonus::Fixed(PlacementRow::Four([40_000, 10_000, -10_000, -20_000]))
+                }
                 "riichi_city" | "m_league" | "npm" | "rmu_m" => {
                     PlacementBonus::Fixed(PlacementRow::Four([50_000, 10_000, -10_000, -30_000]))
                 }
@@ -1120,7 +1167,10 @@ mod tests {
             assert!(cfg.agari.kita);
             assert_eq!(cfg.agari.aka_dora, AkaDora::STANDARD_THREE_PLAYER);
             assert_eq!(cfg.settlement.noten_pool, 2_000);
-            assert_eq!(cfg.settlement.honba, Some(HonbaRules::STANDARD_THREE_PLAYER));
+            assert_eq!(
+                cfg.settlement.honba,
+                Some(HonbaRules::STANDARD_THREE_PLAYER)
+            );
             assert!(cfg.settlement.nagashi_mangan);
             assert_eq!(cfg.end.target_points, Some(40_000));
             assert!(cfg.end.extend_one_wind);

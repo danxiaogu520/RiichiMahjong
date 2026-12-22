@@ -11,8 +11,7 @@ mod validate;
 
 pub use crate::core::GameMode;
 pub use agari::{
-    AgariRules, AkaDora, AkaTileSet, DealerOpening, DoubleYakumanRules, KazoeLimit, PairFu,
-    UraDora,
+    AgariRules, AkaDora, AkaTileSet, DealerOpening, DoubleYakumanRules, KazoeLimit, PairFu, UraDora,
 };
 pub use end::{
     DealerRepeat, DealerStop, EndRules, FinalRiichiSticks, LastDealerRules, RiichiStickSplit, Tobi,
@@ -22,7 +21,9 @@ pub use play::{
     RiichiRules, RiichiWall, RonClaims, TenpaiTiles,
 };
 pub use presets::{FourPlayerPreset, RulePreset, ThreePlayerPreset};
-pub use ranking::{FloatingBonus, PlacementBonus, PlacementRow, RankTies, RankingRules, TieRemainder};
+pub use ranking::{
+    FloatingBonus, PlacementBonus, PlacementRow, RankTies, RankingRules, TieRemainder,
+};
 pub use settlement::{
     HonbaPayers, HonbaRules, MultiRonHonba, MultiRonRiichiSticks, PaoHonba, PaoPriorSets,
     PaoRonPayment, PaoRules, PaoScope, RonHonba, SettlementRules, TsumoHonba,
@@ -94,9 +95,11 @@ mod tests {
 
     #[test]
     fn unknown_fields_are_rejected_at_every_configuration_level() {
-        let encoded =
-            serde_json::to_value(GameConfig::majsoul(GameMode::FourPlayer, GameLength::Hanchan))
-                .expect("serialize config");
+        let encoded = serde_json::to_value(GameConfig::majsoul(
+            GameMode::FourPlayer,
+            GameLength::Hanchan,
+        ))
+        .expect("serialize config");
         for path in [
             "",
             "/agari",
@@ -144,7 +147,9 @@ mod tests {
         }))
         .is_err());
         assert!(serde_json::from_value::<PlacementBonus>(json!({"fixed": [1, 2]})).is_err());
-        assert!(serde_json::from_value::<PlacementBonus>(json!({"fixed": [1, 2, 3, 4, 5]})).is_err());
+        assert!(
+            serde_json::from_value::<PlacementBonus>(json!({"fixed": [1, 2, 3, 4, 5]})).is_err()
+        );
         assert!(serde_json::from_value::<PlacementBonus>(json!({
             "by_floating_count": {"threshold": 30000, "by_count": [[0, 0, 0, 0]]}
         }))
@@ -165,9 +170,11 @@ mod tests {
 
     #[test]
     fn wire_tags_preserve_domain_names_and_external_payloads() {
-        let config =
-            serde_json::to_value(GameConfig::majsoul(GameMode::FourPlayer, GameLength::Hanchan))
-                .expect("serialize config");
+        let config = serde_json::to_value(GameConfig::majsoul(
+            GameMode::FourPlayer,
+            GameLength::Hanchan,
+        ))
+        .expect("serialize config");
         assert_eq!(config["mode"], json!("four_player"));
         assert_eq!(config["length"], json!("hanchan"));
         assert_eq!(config["agari"]["kita"], json!(false));
@@ -181,10 +188,19 @@ mod tests {
                 }
             })
         );
-        assert_eq!(config["play"]["abortive_draw"]["four_wind_discards"], json!(true));
+        assert_eq!(
+            config["play"]["abortive_draw"]["four_wind_discards"],
+            json!(true)
+        );
         assert_eq!(config["end"]["repeat_on_dealer_agari"], json!(true));
-        assert_eq!(config["end"]["last_dealer"]["on_agari"], json!("first_at_target"));
-        assert_eq!(config["settlement"]["pao"]["scope"], json!("triggering_yakuman"));
+        assert_eq!(
+            config["end"]["last_dealer"]["on_agari"],
+            json!("first_at_target")
+        );
+        assert_eq!(
+            config["settlement"]["pao"]["scope"],
+            json!("triggering_yakuman")
+        );
         assert_eq!(
             config["settlement"]["pao"]["ron_payment"],
             json!("split_with_source_seat")
@@ -203,12 +219,17 @@ mod tests {
             json!("source_seat")
         );
 
-        let three_player =
-            serde_json::to_value(GameConfig::majsoul(GameMode::ThreePlayer, GameLength::Tonpuu))
-                .expect("serialize 3p config");
+        let three_player = serde_json::to_value(GameConfig::majsoul(
+            GameMode::ThreePlayer,
+            GameLength::Tonpuu,
+        ))
+        .expect("serialize 3p config");
         assert_eq!(three_player["mode"], json!("three_player"));
         assert_eq!(three_player["length"], json!("tonpuu"));
         assert_eq!(three_player["agari"]["kita"], json!(true));
-        assert_eq!(three_player["ranking"]["placement"], json!({"fixed": [15000, 0, -15000]}));
+        assert_eq!(
+            three_player["ranking"]["placement"],
+            json!({"fixed": [15000, 0, -15000]})
+        );
     }
 }

@@ -108,7 +108,11 @@ impl IntoIterator for OpponentSeats {
             Self::Two([a, b]) => ([a, b, Seat::EAST], 2),
             Self::Three(seats) => (seats, 3),
         };
-        OpponentSeatsIter { items, index: 0, len }
+        OpponentSeatsIter {
+            items,
+            index: 0,
+            len,
+        }
     }
 }
 
@@ -148,7 +152,10 @@ mod tests {
     #[test]
     fn modes_expose_exact_seat_and_wall_geometry() {
         assert_eq!(GameMode::FourPlayer.player_count(), 4);
-        assert_eq!(GameMode::FourPlayer.seats(), &[Seat::EAST, Seat::SOUTH, Seat::WEST, Seat::NORTH]);
+        assert_eq!(
+            GameMode::FourPlayer.seats(),
+            &[Seat::EAST, Seat::SOUTH, Seat::WEST, Seat::NORTH]
+        );
         assert_eq!(GameMode::FourPlayer.wall_len(), 136);
         assert_eq!(GameMode::FourPlayer.initial_live_end(), 122);
         assert_eq!(GameMode::FourPlayer.rinshan_count(), 4);
@@ -156,7 +163,10 @@ mod tests {
         assert!(GameMode::FourPlayer.contains_seat(Seat::NORTH));
 
         assert_eq!(GameMode::ThreePlayer.player_count(), 3);
-        assert_eq!(GameMode::ThreePlayer.seats(), &[Seat::EAST, Seat::SOUTH, Seat::WEST]);
+        assert_eq!(
+            GameMode::ThreePlayer.seats(),
+            &[Seat::EAST, Seat::SOUTH, Seat::WEST]
+        );
         assert_eq!(GameMode::ThreePlayer.wall_len(), 108);
         assert_eq!(GameMode::ThreePlayer.initial_live_end(), 94);
         assert_eq!(GameMode::ThreePlayer.rinshan_count(), 8);
@@ -164,16 +174,26 @@ mod tests {
         assert!(!GameMode::ThreePlayer.contains_seat(Seat::NORTH));
 
         assert_eq!(
-            GameMode::ThreePlayer.opponents_in_order(Seat::WEST).as_slice(),
+            GameMode::ThreePlayer
+                .opponents_in_order(Seat::WEST)
+                .as_slice(),
             &[Seat::EAST, Seat::SOUTH]
         );
         assert_eq!(
-            GameMode::FourPlayer.opponents_in_order(Seat::WEST).as_slice(),
+            GameMode::FourPlayer
+                .opponents_in_order(Seat::WEST)
+                .as_slice(),
             &[Seat::NORTH, Seat::EAST, Seat::SOUTH]
         );
 
-        assert_eq!(serde_json::to_string(&GameMode::FourPlayer).unwrap(), "\"four_player\"");
-        assert_eq!(serde_json::to_string(&GameMode::ThreePlayer).unwrap(), "\"three_player\"");
+        assert_eq!(
+            serde_json::to_string(&GameMode::FourPlayer).unwrap(),
+            "\"four_player\""
+        );
+        assert_eq!(
+            serde_json::to_string(&GameMode::ThreePlayer).unwrap(),
+            "\"three_player\""
+        );
         assert_round_trip(&GameMode::FourPlayer);
         assert_round_trip(&GameMode::ThreePlayer);
     }

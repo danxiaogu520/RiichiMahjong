@@ -13,12 +13,16 @@ use super::{EngineLog, LogError};
 pub struct LogFingerprint([u8; 32]);
 
 impl LogFingerprint {
-    pub fn as_bytes(&self) -> &[u8; 32] { &self.0 }
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
 }
 
 impl fmt::Display for LogFingerprint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for byte in self.0 { write!(f, "{byte:02x}")?; }
+        for byte in self.0 {
+            write!(f, "{byte:02x}")?;
+        }
         Ok(())
     }
 }
@@ -50,7 +54,9 @@ fn canonical(hash: &mut Sha256, value: &Value) {
         Value::Array(values) => {
             hash.update([5]);
             length(hash, values.len());
-            for v in values { canonical(hash, v); }
+            for v in values {
+                canonical(hash, v);
+            }
         }
         Value::Object(map) => {
             hash.update([6]);
@@ -66,7 +72,9 @@ fn canonical(hash: &mut Sha256, value: &Value) {
 }
 
 fn field(hash: &mut Sha256, value: &impl Serialize) -> Result<(), LogError> {
-    let value = serde_json::to_value(value).map_err(|e| LogError::Json { detail: e.to_string() })?;
+    let value = serde_json::to_value(value).map_err(|e| LogError::Json {
+        detail: e.to_string(),
+    })?;
     canonical(hash, &value);
     Ok(())
 }
@@ -80,11 +88,15 @@ impl EngineLog {
         hash.update(b"riichi-mahjong/engine-log/semantic\0");
         field(&mut hash, &self.config)?;
         self.walk(|batch| {
-            if matches!(batch.status, SubmitStatus::Rejected(_)) { return Ok(()) }
+            if matches!(batch.status, SubmitStatus::Rejected(_)) {
+                return Ok(());
+            }
             hash.update([0x10]);
             match batch.message {
                 GameMessage::Wall { wall, .. } => field(&mut hash, &("wall", wall))?,
-                GameMessage::Choose { seat, choice, .. } => field(&mut hash, &("choose", seat, choice))?,
+                GameMessage::Choose { seat, choice, .. } => {
+                    field(&mut hash, &("choose", seat, choice))?
+                }
             }
             field(&mut hash, batch.status)?;
             length(&mut hash, batch.changes.len());
@@ -116,13 +128,27 @@ mod tests {
     fn digest_ignores_transport_noise_but_keeps_choices_and_lock_order() {
         let first = complete(false, true, false);
         let fingerprint = first.fingerprint().unwrap();
-        assert_eq!(fingerprint, complete(false, true, true).fingerprint().unwrap());
-        assert_ne!(fingerprint, complete(false, false, false).fingerprint().unwrap());
-        assert_ne!(fingerprint, complete(true, true, false).fingerprint().unwrap());
+        assert_eq!(
+            fingerprint,
+            complete(false, true, true).fingerprint().unwrap()
+        );
+        assert_ne!(
+            fingerprint,
+            complete(false, false, false).fingerprint().unwrap()
+        );
+        assert_ne!(
+            fingerprint,
+            complete(true, true, false).fingerprint().unwrap()
+        );
         let pretty = serde_json::to_string_pretty(&first).unwrap();
-        assert_eq!(fingerprint, decode_json(pretty).unwrap().fingerprint().unwrap());
+        assert_eq!(
+            fingerprint,
+            decode_json(pretty).unwrap().fingerprint().unwrap()
+        );
         let hex = fingerprint.to_string();
         assert_eq!(hex.len(), 64);
-        assert!(hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+        assert!(hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
     }
 }

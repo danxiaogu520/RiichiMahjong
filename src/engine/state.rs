@@ -28,7 +28,9 @@ impl WindowId {
 }
 
 /// Unclaimed riichi deposit sticks on the table (1,000 points per stick; serialized as stick count).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(transparent)]
 pub struct RiichiSticks(u16);
 
@@ -180,43 +182,67 @@ impl GameState {
         self.config.validate().map_err(SnapshotError::Rules)?;
         let mode = self.config.mode;
         if self.points.mode() != mode {
-            return Err(SnapshotError::InvalidField("points length does not match game mode"));
+            return Err(SnapshotError::InvalidField(
+                "points length does not match game mode",
+            ));
         }
         // new 在交出 GameState 前已分配窗口 1，此后 next_window_id 单调递增。
         if self.next_window_id.raw() < 2 {
-            return Err(SnapshotError::InvalidField("next_window_id must be at least 2"));
+            return Err(SnapshotError::InvalidField(
+                "next_window_id must be at least 2",
+            ));
         }
         let round = match &self.stage {
             GameStage::Finished(result) => return result.validate_for_mode(mode),
             GameStage::InRound(round) => round,
         };
-        if round.round_wind.suit() != Suit::Wind || !(1..=mode.seat_count()).contains(&round.kyoku) {
-            return Err(SnapshotError::InvalidField("invalid round wind or kyoku for mode"));
+        if round.round_wind.suit() != Suit::Wind || !(1..=mode.seat_count()).contains(&round.kyoku)
+        {
+            return Err(SnapshotError::InvalidField(
+                "invalid round wind or kyoku for mode",
+            ));
         }
-        let RoundPlay::Playing { wall, players, revealed_indicator_count, phase } = &round.play
+        let RoundPlay::Playing {
+            wall,
+            players,
+            revealed_indicator_count,
+            phase,
+        } = &round.play
         else {
             return Ok(());
         };
         if wall.mode() != mode {
-            return Err(SnapshotError::InvalidField("wall mode does not match game mode"));
+            return Err(SnapshotError::InvalidField(
+                "wall mode does not match game mode",
+            ));
         }
         if players.mode() != mode {
-            return Err(SnapshotError::InvalidField("players length does not match game mode"));
+            return Err(SnapshotError::InvalidField(
+                "players length does not match game mode",
+            ));
         }
         check_indicator_count(*revealed_indicator_count)?;
         for player in players.values() {
             if !self.config.agari.kita && !player.kita.is_empty() {
-                return Err(SnapshotError::InvalidField("kita tiles present while kita is disabled"));
+                return Err(SnapshotError::InvalidField(
+                    "kita tiles present while kita is disabled",
+                ));
             }
-            if player.suukantsu_pao.is_some_and(|seat| !mode.contains_seat(seat)) {
-                return Err(SnapshotError::InvalidField("suukantsu_pao seat outside game mode"));
+            if player
+                .suukantsu_pao
+                .is_some_and(|seat| !mode.contains_seat(seat))
+            {
+                return Err(SnapshotError::InvalidField(
+                    "suukantsu_pao seat outside game mode",
+                ));
             }
         }
         match phase {
             Phase::Start => {}
-            Phase::Draw { seat, rinshan_pao, .. } => {
-                if !mode.contains_seat(*seat)
-                    || rinshan_pao.is_some_and(|s| !mode.contains_seat(s))
+            Phase::Draw {
+                seat, rinshan_pao, ..
+            } => {
+                if !mode.contains_seat(*seat) || rinshan_pao.is_some_and(|s| !mode.contains_seat(s))
                 {
                     return Err(SnapshotError::InvalidField("draw seat outside game mode"));
                 }
@@ -227,7 +253,11 @@ impl GameState {
                         "end result seat maps do not match game mode",
                     ));
                 }
-                if let EndReason::ExhaustiveDraw { tenpai, nagashi_mangan } = reason {
+                if let EndReason::ExhaustiveDraw {
+                    tenpai,
+                    nagashi_mangan,
+                } = reason
+                {
                     if tenpai.mode() != mode || nagashi_mangan.mode() != mode {
                         return Err(SnapshotError::InvalidField(
                             "exhaustive draw flags do not match game mode",
@@ -255,9 +285,11 @@ impl GameState {
                     ));
                 }
                 match response.source {
-                    ResponseSource::Discard { seat, pending_riichi: Some(_), .. }
-                        if riichi_balances(self.points[seat], self.riichi_sticks).is_none() =>
-                    {
+                    ResponseSource::Discard {
+                        seat,
+                        pending_riichi: Some(_),
+                        ..
+                    } if riichi_balances(self.points[seat], self.riichi_sticks).is_none() => {
                         return Err(SnapshotError::InvalidField(
                             "unrepresentable pending riichi deposit",
                         ));
@@ -274,8 +306,13 @@ impl GameState {
                 if !mode.contains_seat(action.window.seat) {
                     return Err(SnapshotError::InvalidField("action seat outside game mode"));
                 }
-                if action.window.options.iter().any(|a| matches!(a, Action::Riichi(_)))
-                    && riichi_balances(self.points[action.window.seat], self.riichi_sticks).is_none()
+                if action
+                    .window
+                    .options
+                    .iter()
+                    .any(|a| matches!(a, Action::Riichi(_)))
+                    && riichi_balances(self.points[action.window.seat], self.riichi_sticks)
+                        .is_none()
                 {
                     return Err(SnapshotError::InvalidField(
                         "unrepresentable offered riichi deposit",
@@ -294,9 +331,18 @@ impl GameState {
     }
 
     pub fn round_view(&self) -> Option<RoundView<'_>> {
-        let GameStage::InRound(round) = &self.stage else { return None };
-        let RoundPlay::Playing { wall, players, revealed_indicator_count, phase } = &round.play
-        else { return None };
+        let GameStage::InRound(round) = &self.stage else {
+            return None;
+        };
+        let RoundPlay::Playing {
+            wall,
+            players,
+            revealed_indicator_count,
+            phase,
+        } = &round.play
+        else {
+            return None;
+        };
         let mode = self.config.mode;
         if players.mode() != mode || self.points.mode() != mode || wall.mode() != mode {
             return None;
@@ -315,7 +361,10 @@ impl GameState {
     }
 }
 
-#[allow(clippy::large_enum_variant, reason = "the stored game state directly owns its active round")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "the stored game state directly owns its active round"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum GameStage {
@@ -348,7 +397,9 @@ impl ExactPoints {
         if a == 1 {
             Ok(())
         } else {
-            Err(SnapshotError::InvalidField("exact points must be in lowest terms"))
+            Err(SnapshotError::InvalidField(
+                "exact points must be in lowest terms",
+            ))
         }
     }
 }
@@ -357,7 +408,10 @@ impl TryFrom<WireExactPoints> for ExactPoints {
     type Error = SnapshotError;
 
     fn try_from(wire: WireExactPoints) -> Result<Self, Self::Error> {
-        let points = Self { numerator: wire.numerator, denominator: wire.denominator };
+        let points = Self {
+            numerator: wire.numerator,
+            denominator: wire.denominator,
+        };
         points.validate()?;
         Ok(points)
     }
@@ -367,7 +421,9 @@ fn check_place(place: u8) -> Result<u8, SnapshotError> {
     if (1..=4).contains(&place) {
         Ok(place)
     } else {
-        Err(SnapshotError::InvalidField("ranking place must be in 1..=4"))
+        Err(SnapshotError::InvalidField(
+            "ranking place must be in 1..=4",
+        ))
     }
 }
 
@@ -406,7 +462,9 @@ impl GameResult {
         let max_place = mode.seat_count();
         for ranking in self.rankings.values() {
             if !(1..=max_place).contains(&ranking.place) {
-                return Err(SnapshotError::InvalidField("ranking place outside game mode"));
+                return Err(SnapshotError::InvalidField(
+                    "ranking place outside game mode",
+                ));
             }
             ranking.placement_bonus.validate()?;
             ranking.score.validate()?;
@@ -419,7 +477,9 @@ fn check_indicator_count(count: u8) -> Result<u8, SnapshotError> {
     if count <= 5 {
         Ok(count)
     } else {
-        Err(SnapshotError::InvalidField("revealed_indicator_count exceeds five"))
+        Err(SnapshotError::InvalidField(
+            "revealed_indicator_count exceeds five",
+        ))
     }
 }
 
@@ -427,7 +487,10 @@ fn read_indicator_count<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error>
     check_indicator_count(u8::deserialize(d)?).map_err(serde::de::Error::custom)
 }
 
-pub(super) fn riichi_balances(points: i32, riichi_sticks: RiichiSticks) -> Option<(i32, RiichiSticks)> {
+pub(super) fn riichi_balances(
+    points: i32,
+    riichi_sticks: RiichiSticks,
+) -> Option<(i32, RiichiSticks)> {
     Some((points.checked_sub(1000)?, riichi_sticks.checked_add(1)?))
 }
 
@@ -450,11 +513,15 @@ impl RoundState {
 
     pub fn seat_wind(&self, seat: Seat, mode: GameMode) -> Option<TileType> {
         let dealer = self.dealer(mode)?;
-        mode.contains_seat(seat).then(|| seat.seat_wind_in(dealer, mode))
+        mode.contains_seat(seat)
+            .then(|| seat.seat_wind_in(dealer, mode))
     }
 }
 
-#[allow(clippy::large_enum_variant, reason = "playing owns the wall, players and current phase")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "playing owns the wall, players and current phase"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum RoundPlay {
@@ -488,24 +555,36 @@ impl RoundView<'_> {
     }
 
     pub fn player(&self, seat: Seat) -> Option<&PlayerState> {
-        if !self.mode().contains_seat(seat) { return None; }
+        if !self.mode().contains_seat(seat) {
+            return None;
+        }
         self.players.get(seat)
     }
 
     /// Total number of declared kans across the table (excluding 3-player kita).
     pub fn kan_count(&self) -> usize {
-        self.players.values().flat_map(|p| p.melds.as_slice()).filter(|m| m.is_kan()).count()
+        self.players
+            .values()
+            .flat_map(|p| p.melds.as_slice())
+            .filter(|m| m.is_kan())
+            .count()
     }
 
     /// Whether the opening first turn has not yet been interrupted by any call, ankan, or kita.
     pub fn opening_uninterrupted(&self) -> bool {
-        self.players.values().all(|p| p.melds.is_empty() && p.kita.is_empty())
+        self.players
+            .values()
+            .all(|p| p.melds.is_empty() && p.kita.is_empty())
     }
 
     pub(crate) fn deals_initial_fourteen(&self, seat: Seat, rinshan: bool) -> bool {
         self.config.agari.dealer_opening.deals_fourteen()
-            && seat == self.dealer && !rinshan && self.opening_uninterrupted()
-            && self.player(seat).is_some_and(|p| p.discards.as_slice().is_empty())
+            && seat == self.dealer
+            && !rinshan
+            && self.opening_uninterrupted()
+            && self
+                .player(seat)
+                .is_some_and(|p| p.discards.as_slice().is_empty())
     }
 }
 
@@ -533,7 +612,11 @@ pub enum RiichiKind {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum RiichiState {
     None,
-    Active { kind: RiichiKind, ippatsu: bool, declaration: usize },
+    Active {
+        kind: RiichiKind,
+        ippatsu: bool,
+        declaration: usize,
+    },
 }
 
 impl RiichiState {
@@ -546,8 +629,16 @@ impl From<RiichiState> for AgariRiichi {
     fn from(value: RiichiState) -> Self {
         match value {
             RiichiState::None => Self::None,
-            RiichiState::Active { kind: RiichiKind::Normal, ippatsu, .. } => Self::Normal { ippatsu },
-            RiichiState::Active { kind: RiichiKind::Double, ippatsu, .. } => Self::Double { ippatsu },
+            RiichiState::Active {
+                kind: RiichiKind::Normal,
+                ippatsu,
+                ..
+            } => Self::Normal { ippatsu },
+            RiichiState::Active {
+                kind: RiichiKind::Double,
+                ippatsu,
+                ..
+            } => Self::Double { ippatsu },
         }
     }
 }
@@ -578,7 +669,10 @@ pub enum Phase {
     },
     Action(ActionPhase),
     Response(ResponsePhase),
-    End { reason: EndReason, result: EndResult },
+    End {
+        reason: EndReason,
+        result: EndResult,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -597,7 +691,9 @@ pub enum ActionTurn {
         #[serde(deserialize_with = "Option::<Seat>::deserialize")]
         rinshan_pao: Option<Seat>,
     },
-    AfterCall { forbidden: Vec<TileType> },
+    AfterCall {
+        forbidden: Vec<TileType>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -661,9 +757,17 @@ impl ResponseSource {
             return None;
         }
         match *self {
-            Self::Discard { seat, discard_index, .. } => {
-                round.players.get(seat)?.discards.as_slice().get(discard_index).map(|d| d.tile)
-            }
+            Self::Discard {
+                seat,
+                discard_index,
+                ..
+            } => round
+                .players
+                .get(seat)?
+                .discards
+                .as_slice()
+                .get(discard_index)
+                .map(|d| d.tile),
             Self::Kan { proposal, .. } => Some(proposal.offered_tile()),
             Self::Kita { tile, .. } => Some(tile),
         }
@@ -680,8 +784,16 @@ pub enum DiscardOrigin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum KanProposal {
-    Ankan { tiles: [Tile; 4], offered: Tile },
-    Kakan { tile: Tile, meld_index: usize, pon_tiles: [Tile; 2], pon_called: Tile },
+    Ankan {
+        tiles: [Tile; 4],
+        offered: Tile,
+    },
+    Kakan {
+        tile: Tile,
+        meld_index: usize,
+        pon_tiles: [Tile; 2],
+        pon_called: Tile,
+    },
 }
 
 impl KanProposal {
@@ -719,8 +831,15 @@ pub struct ResponseFacts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum GameMessage {
-    Wall { window_id: WindowId, wall: Wall },
-    Choose { window_id: WindowId, seat: Seat, choice: Choice },
+    Wall {
+        window_id: WindowId,
+        wall: Wall,
+    },
+    Choose {
+        window_id: WindowId,
+        seat: Seat,
+        choice: Choice,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -733,8 +852,13 @@ pub enum Choice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum NextStep {
-    AwaitWall { window_id: WindowId },
-    Choose { window_id: WindowId, pending: SeatMap<bool> },
+    AwaitWall {
+        window_id: WindowId,
+    },
+    Choose {
+        window_id: WindowId,
+        pending: SeatMap<bool>,
+    },
     Finished,
 }
 
@@ -757,7 +881,10 @@ pub enum SubmitStatus {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum RejectReason {
     Finished,
-    WrongWindow { expected: WindowId, received: WindowId },
+    WrongWindow {
+        expected: WindowId,
+        received: WindowId,
+    },
     ExpectedWall,
     ExpectedChoice,
     WrongChoiceKind,
@@ -771,7 +898,12 @@ impl fmt::Display for RejectReason {
         match self {
             Self::Finished => f.write_str("the game has finished"),
             Self::WrongWindow { expected, received } => {
-                write!(f, "expected window {}, received {}", expected.raw(), received.raw())
+                write!(
+                    f,
+                    "expected window {}, received {}",
+                    expected.raw(),
+                    received.raw()
+                )
             }
             Self::ExpectedWall => f.write_str("this window expects a wall"),
             Self::ExpectedChoice => f.write_str("this window expects a choice"),
@@ -796,9 +928,17 @@ pub struct StepResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum EndReason {
-    Tsumo { winner: Seat },
-    Ron { winners: Vec<Seat>, source_seat: Seat },
-    ExhaustiveDraw { tenpai: SeatMap<bool>, nagashi_mangan: SeatMap<bool> },
+    Tsumo {
+        winner: Seat,
+    },
+    Ron {
+        winners: Vec<Seat>,
+        source_seat: Seat,
+    },
+    ExhaustiveDraw {
+        tenpai: SeatMap<bool>,
+        nagashi_mangan: SeatMap<bool>,
+    },
     AbortiveDraw(AbortReason),
 }
 
@@ -926,9 +1066,16 @@ mod tests {
             let mut game = GameState::new(config).unwrap();
             assert_eq!(game.points, SeatMap::filled(mode, 31_000));
             assert_eq!(game.riichi_sticks, RiichiSticks::ZERO);
-            assert_eq!(next_step(&game).unwrap(), NextStep::AwaitWall { window_id: WindowId::new(1) });
+            assert_eq!(
+                next_step(&game).unwrap(),
+                NextStep::AwaitWall {
+                    window_id: WindowId::new(1)
+                }
+            );
             assert_eq!(game.allocate_window_id(), WindowId::new(2));
-            let GameStage::InRound(mut round) = game.stage else { unreachable!() };
+            let GameStage::InRound(mut round) = game.stage else {
+                unreachable!()
+            };
             for invalid in [0, mode.seat_count() + 1] {
                 round.kyoku = invalid;
                 assert_eq!(round.dealer(mode), None);
@@ -938,7 +1085,10 @@ mod tests {
                 round.kyoku = i as u8 + 1;
                 assert_eq!(round.dealer(mode), Some(seat));
                 assert_eq!(round.seat_wind(seat, mode), Some(TileType::EAST));
-                assert_eq!(round.seat_wind(seat.next_in(mode), mode), Some(TileType::SOUTH));
+                assert_eq!(
+                    round.seat_wind(seat.next_in(mode), mode),
+                    Some(TileType::SOUTH)
+                );
             }
         }
     }
@@ -946,8 +1096,11 @@ mod tests {
     #[test]
     fn explicit_null_required_and_unknown_fields_rejected() {
         let mut value = serde_json::to_value(Phase::Draw {
-            seat: Seat::WEST, rinshan: false, rinshan_pao: None,
-        }).unwrap();
+            seat: Seat::WEST,
+            rinshan: false,
+            rinshan_pao: None,
+        })
+        .unwrap();
         assert!(serde_json::from_value::<Phase>(value.clone()).is_ok());
         value["draw"].as_object_mut().unwrap().remove("rinshan_pao");
         assert!(serde_json::from_value::<Phase>(value).is_err());
@@ -956,17 +1109,26 @@ mod tests {
         value["private"] = serde_json::json!(true);
         assert!(serde_json::from_value::<ResponseFacts>(value).is_err());
 
-        let game = GameState::new(GameConfig::majsoul(GameMode::FourPlayer, GameLength::Hanchan))
-            .unwrap();
+        let game = GameState::new(GameConfig::majsoul(
+            GameMode::FourPlayer,
+            GameLength::Hanchan,
+        ))
+        .unwrap();
         let value = serde_json::to_value(&game).unwrap();
-        assert_eq!(serde_json::from_value::<GameState>(value.clone()).unwrap(), game);
+        assert_eq!(
+            serde_json::from_value::<GameState>(value.clone()).unwrap(),
+            game
+        );
         let mut invalid = value;
         invalid["stage"]["in_round"]["kyoku"] = serde_json::json!(0);
         assert!(serde_json::from_value::<GameState>(invalid).is_err());
 
         // 三麻 kyoku=4 必须在反序列化快照时被拒绝。
-        let sanma = GameState::new(GameConfig::majsoul(GameMode::ThreePlayer, GameLength::Hanchan))
-            .unwrap();
+        let sanma = GameState::new(GameConfig::majsoul(
+            GameMode::ThreePlayer,
+            GameLength::Hanchan,
+        ))
+        .unwrap();
         let mut invalid_sanma = serde_json::to_value(&sanma).unwrap();
         invalid_sanma["stage"]["in_round"]["kyoku"] = serde_json::json!(4);
         assert!(serde_json::from_value::<GameState>(invalid_sanma).is_err());
@@ -976,8 +1138,11 @@ mod tests {
     fn snapshot_window_and_indicator_bounds_on_wire_and_in_memory() {
         use crate::engine::{test_support::playing, Engine};
 
-        let initial =
-            GameState::new(GameConfig::majsoul(GameMode::FourPlayer, GameLength::Hanchan)).unwrap();
+        let initial = GameState::new(GameConfig::majsoul(
+            GameMode::FourPlayer,
+            GameLength::Hanchan,
+        ))
+        .unwrap();
         for raw in [0, 1, 2] {
             let mut state = initial.clone();
             state.next_window_id = WindowId::new(raw);
@@ -987,13 +1152,22 @@ mod tests {
         }
         for count in [0, 1, 5, 6, u8::MAX] {
             let mut state = playing();
-            let GameStage::InRound(round) = &mut state.stage else { unreachable!() };
-            let RoundPlay::Playing { revealed_indicator_count, .. } = &mut round.play else {
+            let GameStage::InRound(round) = &mut state.stage else {
+                unreachable!()
+            };
+            let RoundPlay::Playing {
+                revealed_indicator_count,
+                ..
+            } = &mut round.play
+            else {
                 unreachable!()
             };
             *revealed_indicator_count = count;
             let wire = serde_json::to_value(&round.play).unwrap();
-            assert_eq!(serde_json::from_value::<RoundPlay>(wire).is_ok(), count <= 5);
+            assert_eq!(
+                serde_json::from_value::<RoundPlay>(wire).is_ok(),
+                count <= 5
+            );
             assert_eq!(state.validate_snapshot_fields().is_ok(), count <= 5);
         }
     }
@@ -1001,35 +1175,62 @@ mod tests {
     #[test]
     fn rankings_require_valid_places_and_canonical_signed_fractions() {
         for (numerator, denominator, valid) in [
-            (0, 1, true), (0, 2, false), (1, 0, false), (-10, 3, true),
-            (-10, 2, false), (i64::MIN, 1, true), (i64::MIN, 2, false),
-            (i64::MIN, 3, true), (i64::MAX, 2, true),
+            (0, 1, true),
+            (0, 2, false),
+            (1, 0, false),
+            (-10, 3, true),
+            (-10, 2, false),
+            (i64::MIN, 1, true),
+            (i64::MIN, 2, false),
+            (i64::MIN, 3, true),
+            (i64::MAX, 2, true),
         ] {
             let wire = serde_json::json!({ "numerator": numerator, "denominator": denominator });
             assert_eq!(serde_json::from_value::<ExactPoints>(wire).is_ok(), valid);
         }
 
-        let zero = ExactPoints { numerator: 0, denominator: NonZeroU32::MIN };
+        let zero = ExactPoints {
+            numerator: 0,
+            denominator: NonZeroU32::MIN,
+        };
         for place in [0, 1, 4, 5, u8::MAX] {
-            let ranking = SeatRanking { place, placement_bonus: zero, score: zero };
+            let ranking = SeatRanking {
+                place,
+                placement_bonus: zero,
+                score: zero,
+            };
             let wire = serde_json::to_value(ranking).unwrap();
-            assert_eq!(serde_json::from_value::<SeatRanking>(wire).is_ok(), (1..=4).contains(&place));
-            let mut state =
-                GameState::new(GameConfig::majsoul(GameMode::FourPlayer, GameLength::Hanchan))
-                    .unwrap();
+            assert_eq!(
+                serde_json::from_value::<SeatRanking>(wire).is_ok(),
+                (1..=4).contains(&place)
+            );
+            let mut state = GameState::new(GameConfig::majsoul(
+                GameMode::FourPlayer,
+                GameLength::Hanchan,
+            ))
+            .unwrap();
             state.stage = GameStage::Finished(GameResult {
                 points: state.points,
                 unallocated_riichi_sticks: RiichiSticks::ZERO,
                 rounding_remainder: 0,
                 rankings: SeatMap::filled(GameMode::FourPlayer, ranking),
             });
-            assert_eq!(state.validate_snapshot_fields().is_ok(), (1..=4).contains(&place));
+            assert_eq!(
+                state.validate_snapshot_fields().is_ok(),
+                (1..=4).contains(&place)
+            );
         }
 
-        let mut sanma =
-            GameState::new(GameConfig::majsoul(GameMode::ThreePlayer, GameLength::Hanchan))
-                .unwrap();
-        let bad_place = SeatRanking { place: 4, placement_bonus: zero, score: zero };
+        let mut sanma = GameState::new(GameConfig::majsoul(
+            GameMode::ThreePlayer,
+            GameLength::Hanchan,
+        ))
+        .unwrap();
+        let bad_place = SeatRanking {
+            place: 4,
+            placement_bonus: zero,
+            score: zero,
+        };
         sanma.stage = GameStage::Finished(GameResult {
             points: sanma.points,
             unallocated_riichi_sticks: RiichiSticks::ZERO,
@@ -1041,12 +1242,20 @@ mod tests {
 
     #[test]
     fn exact_scores_and_nonexclusive_furiten() {
-        let score = ExactPoints { numerator: -10_000, denominator: NonZeroU32::new(3).unwrap() };
-        assert_eq!(serde_json::from_str::<ExactPoints>(&serde_json::to_string(&score).unwrap()).unwrap(), score);
+        let score = ExactPoints {
+            numerator: -10_000,
+            denominator: NonZeroU32::new(3).unwrap(),
+        };
+        assert_eq!(
+            serde_json::from_str::<ExactPoints>(&serde_json::to_string(&score).unwrap()).unwrap(),
+            score
+        );
         assert!(serde_json::from_str::<ExactPoints>(r#"{"numerator":1,"denominator":0}"#).is_err());
         for bits in 0u8..8 {
             let flags = FuritenState {
-                riichi: bits & 1 != 0, discard: bits & 2 != 0, temporary: bits & 4 != 0,
+                riichi: bits & 1 != 0,
+                discard: bits & 2 != 0,
+                temporary: bits & 4 != 0,
             };
             assert_eq!(flags.is_furiten(), bits != 0);
         }

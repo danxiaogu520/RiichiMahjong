@@ -61,7 +61,11 @@ impl Discards {
         Ok(discard_index)
     }
 
-    pub fn mark_called(&mut self, discard_index: usize, meld_ref: MeldRef) -> Result<(), CoreError> {
+    pub fn mark_called(
+        &mut self,
+        discard_index: usize,
+        meld_ref: MeldRef,
+    ) -> Result<(), CoreError> {
         let discard = self
             .get(discard_index)
             .ok_or(CoreError::InvalidDiscardIndex(discard_index))?;
@@ -75,7 +79,11 @@ impl Discards {
 
     fn check_meld_ref(&self, meld_ref: MeldRef) -> Result<(), CoreError> {
         meld_ref.validate()?;
-        if self.0.iter().any(|discard| discard.called_by == Some(meld_ref)) {
+        if self
+            .0
+            .iter()
+            .any(|discard| discard.called_by == Some(meld_ref))
+        {
             Err(CoreError::MeldAlreadyReferenced(meld_ref))
         } else {
             Ok(())
@@ -110,34 +118,64 @@ mod tests {
         let mut history = Discards::default();
         assert!(history.is_empty());
         let first = discard(2);
-        let second = Discard { kind: DiscardKind::Tsumogiri, ..discard(0) };
+        let second = Discard {
+            kind: DiscardKind::Tsumogiri,
+            ..discard(0)
+        };
         assert_eq!(history.push(first), Ok(0));
         assert_eq!(history.push(second), Ok(1));
         let reference = MeldRef::new(Seat::NORTH, 1).expect("valid reference");
         history.mark_called(0, reference).expect("first call");
         let before = history.clone();
 
-        assert_eq!(history.mark_called(0, reference), Err(CoreError::DiscardAlreadyCalled(0)));
-        assert_eq!(history.mark_called(1, reference), Err(CoreError::MeldAlreadyReferenced(reference)));
-        assert_eq!(history.mark_called(2, reference), Err(CoreError::InvalidDiscardIndex(2)));
-        assert_eq!(history.push(first), Err(CoreError::DuplicateTile(first.tile)));
+        assert_eq!(
+            history.mark_called(0, reference),
+            Err(CoreError::DiscardAlreadyCalled(0))
+        );
+        assert_eq!(
+            history.mark_called(1, reference),
+            Err(CoreError::MeldAlreadyReferenced(reference))
+        );
+        assert_eq!(
+            history.mark_called(2, reference),
+            Err(CoreError::InvalidDiscardIndex(2))
+        );
+        assert_eq!(
+            history.push(first),
+            Err(CoreError::DuplicateTile(first.tile))
+        );
         assert_eq!(history, before);
-        assert_eq!(history.as_slice()[0], Discard { called_by: Some(reference), ..first });
+        assert_eq!(
+            history.as_slice()[0],
+            Discard {
+                called_by: Some(reference),
+                ..first
+            }
+        );
         assert_eq!(history.get(1), Some(&second));
         assert_round_trip(&history);
     }
 
     #[test]
     fn validates_references_on_push_and_update() {
-        let invalid = MeldRef { seat: Seat::SOUTH, meld_index: 4 };
+        let invalid = MeldRef {
+            seat: Seat::SOUTH,
+            meld_index: 4,
+        };
         let mut history = Discards::default();
         assert_eq!(
-            history.push(Discard { called_by: Some(invalid), ..discard(0) }),
+            history.push(Discard {
+                called_by: Some(invalid),
+                ..discard(0)
+            }),
             Err(CoreError::InvalidMeldIndex(4))
         );
         assert!(history.is_empty());
         history.push(discard(0)).expect("valid discard");
-        assert_eq!(history.mark_called(0, invalid), Err(CoreError::InvalidMeldIndex(4)));
+        assert_eq!(
+            history.mark_called(0, invalid),
+            Err(CoreError::InvalidMeldIndex(4))
+        );
         assert_eq!(history.get(0), Some(&discard(0)));
     }
 
@@ -161,8 +199,14 @@ mod tests {
         }
         let reference = MeldRef::new(Seat::WEST, 0).expect("valid reference");
         let same_source = [
-            Discard { called_by: Some(reference), ..discard(0) },
-            Discard { called_by: Some(reference), ..discard(1) },
+            Discard {
+                called_by: Some(reference),
+                ..discard(0)
+            },
+            Discard {
+                called_by: Some(reference),
+                ..discard(1)
+            },
         ];
         let json = serde_json::to_string(&same_source).expect("serialize conflicting references");
         assert!(serde_json::from_str::<Discards>(&json).is_err());

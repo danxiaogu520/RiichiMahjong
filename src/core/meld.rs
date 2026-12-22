@@ -9,25 +9,61 @@ const MAX_MELDS: usize = 4;
 #[serde(rename_all = "snake_case", try_from = "WireMeld")]
 pub enum Meld {
     #[non_exhaustive]
-    Chi { tiles: [Tile; 2], called: Tile, from: Seat },
+    Chi {
+        tiles: [Tile; 2],
+        called: Tile,
+        from: Seat,
+    },
     #[non_exhaustive]
-    Pon { tiles: [Tile; 2], called: Tile, from: Seat },
+    Pon {
+        tiles: [Tile; 2],
+        called: Tile,
+        from: Seat,
+    },
     #[non_exhaustive]
     Ankan { tiles: [Tile; 4] },
     #[non_exhaustive]
-    Minkan { tiles: [Tile; 3], called: Tile, from: Seat },
+    Minkan {
+        tiles: [Tile; 3],
+        called: Tile,
+        from: Seat,
+    },
     #[non_exhaustive]
-    Kakan { tiles: [Tile; 2], called: Tile, from: Seat, added: Tile },
+    Kakan {
+        tiles: [Tile; 2],
+        called: Tile,
+        from: Seat,
+        added: Tile,
+    },
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum WireMeld {
-    Chi { tiles: [Tile; 2], called: Tile, from: Seat },
-    Pon { tiles: [Tile; 2], called: Tile, from: Seat },
-    Ankan { tiles: [Tile; 4] },
-    Minkan { tiles: [Tile; 3], called: Tile, from: Seat },
-    Kakan { tiles: [Tile; 2], called: Tile, from: Seat, added: Tile },
+    Chi {
+        tiles: [Tile; 2],
+        called: Tile,
+        from: Seat,
+    },
+    Pon {
+        tiles: [Tile; 2],
+        called: Tile,
+        from: Seat,
+    },
+    Ankan {
+        tiles: [Tile; 4],
+    },
+    Minkan {
+        tiles: [Tile; 3],
+        called: Tile,
+        from: Seat,
+    },
+    Kakan {
+        tiles: [Tile; 2],
+        called: Tile,
+        from: Seat,
+        added: Tile,
+    },
 }
 
 impl TryFrom<WireMeld> for Meld {
@@ -35,24 +71,49 @@ impl TryFrom<WireMeld> for Meld {
 
     fn try_from(value: WireMeld) -> Result<Self, Self::Error> {
         match value {
-            WireMeld::Chi { tiles, called, from } => Self::chi(tiles, called, from),
-            WireMeld::Pon { tiles, called, from } => Self::pon(tiles, called, from),
+            WireMeld::Chi {
+                tiles,
+                called,
+                from,
+            } => Self::chi(tiles, called, from),
+            WireMeld::Pon {
+                tiles,
+                called,
+                from,
+            } => Self::pon(tiles, called, from),
             WireMeld::Ankan { tiles } => Self::ankan(tiles),
-            WireMeld::Minkan { tiles, called, from } => Self::minkan(tiles, called, from),
-            WireMeld::Kakan { tiles, called, from, added } => {
-                Self::pon(tiles, called, from)?.upgrade_to_kakan(added)
-            }
+            WireMeld::Minkan {
+                tiles,
+                called,
+                from,
+            } => Self::minkan(tiles, called, from),
+            WireMeld::Kakan {
+                tiles,
+                called,
+                from,
+                added,
+            } => Self::pon(tiles, called, from)?.upgrade_to_kakan(added),
         }
     }
 }
 
 impl Meld {
     pub fn chi(tiles: [Tile; 2], called: Tile, from: Seat) -> Result<Self, CoreError> {
-        Self::Chi { tiles, called, from }.checked()
+        Self::Chi {
+            tiles,
+            called,
+            from,
+        }
+        .checked()
     }
 
     pub fn pon(tiles: [Tile; 2], called: Tile, from: Seat) -> Result<Self, CoreError> {
-        Self::Pon { tiles, called, from }.checked()
+        Self::Pon {
+            tiles,
+            called,
+            from,
+        }
+        .checked()
     }
 
     pub fn ankan(tiles: [Tile; 4]) -> Result<Self, CoreError> {
@@ -60,11 +121,21 @@ impl Meld {
     }
 
     pub fn minkan(tiles: [Tile; 3], called: Tile, from: Seat) -> Result<Self, CoreError> {
-        Self::Minkan { tiles, called, from }.checked()
+        Self::Minkan {
+            tiles,
+            called,
+            from,
+        }
+        .checked()
     }
 
     pub fn upgrade_to_kakan(&self, added: Tile) -> Result<Self, CoreError> {
-        let Self::Pon { tiles, called, from } = self else {
+        let Self::Pon {
+            tiles,
+            called,
+            from,
+        } = self
+        else {
             return Err(CoreError::NotPon);
         };
         Self::Kakan {
@@ -84,7 +155,11 @@ impl Meld {
     pub fn validate(&self) -> Result<(), CoreError> {
         check_unique(self.all_tiles())?;
         if let Self::Chi { tiles, called, .. } = self {
-            let mut kinds = [tiles[0].tile_type(), tiles[1].tile_type(), called.tile_type()];
+            let mut kinds = [
+                tiles[0].tile_type(),
+                tiles[1].tile_type(),
+                called.tile_type(),
+            ];
             kinds.sort_unstable();
             if kinds[0].neighbor(1) != Some(kinds[1]) || kinds[1].neighbor(1) != Some(kinds[2]) {
                 return Err(CoreError::InvalidChi);
@@ -105,7 +180,12 @@ impl Meld {
             }
             Self::Ankan { tiles } => (tiles, None, None),
             Self::Minkan { tiles, called, .. } => (tiles, Some(*called), None),
-            Self::Kakan { tiles, called, added, .. } => (tiles, Some(*called), Some(*added)),
+            Self::Kakan {
+                tiles,
+                called,
+                added,
+                ..
+            } => (tiles, Some(*called), Some(*added)),
         }
     }
 
@@ -125,7 +205,10 @@ impl Meld {
     }
 
     pub fn is_kan(&self) -> bool {
-        matches!(self, Self::Ankan { .. } | Self::Minkan { .. } | Self::Kakan { .. })
+        matches!(
+            self,
+            Self::Ankan { .. } | Self::Minkan { .. } | Self::Kakan { .. }
+        )
     }
 }
 
@@ -217,15 +300,24 @@ impl Melds {
         Ok(meld_index)
     }
 
-    pub fn upgrade_pon_to_kakan(&mut self, meld_index: usize, added: Tile) -> Result<(), CoreError> {
-        let pon = self.get(meld_index).ok_or(CoreError::InvalidMeldIndex(meld_index))?;
+    pub fn upgrade_pon_to_kakan(
+        &mut self,
+        meld_index: usize,
+        added: Tile,
+    ) -> Result<(), CoreError> {
+        let pon = self
+            .get(meld_index)
+            .ok_or(CoreError::InvalidMeldIndex(meld_index))?;
         let kakan = pon.upgrade_to_kakan(added)?;
         self.check_additional_tiles(std::iter::once(added))?;
         self.0[meld_index] = kakan;
         Ok(())
     }
 
-    fn check_additional_tiles(&self, tiles: impl IntoIterator<Item = Tile>) -> Result<(), CoreError> {
+    fn check_additional_tiles(
+        &self,
+        tiles: impl IntoIterator<Item = Tile>,
+    ) -> Result<(), CoreError> {
         check_unique(self.0.iter().flat_map(Meld::all_tiles).chain(tiles))
     }
 }
@@ -259,11 +351,19 @@ mod tests {
         let b = tile(TileType::PIN_4, 0);
         let c = tile(TileType::PIN_5, 3);
         for [first, second, called] in [
-            [a, b, c], [b, a, c], [a, c, b], [c, a, b], [b, c, a], [c, b, a],
+            [a, b, c],
+            [b, a, c],
+            [a, c, b],
+            [c, a, b],
+            [b, c, a],
+            [c, b, a],
         ] {
             let meld = Meld::chi([first, second], called, Seat::EAST).expect("valid chi");
             assert_eq!(meld.started_by(), a);
-            assert_eq!(meld.all_tiles().collect::<Vec<_>>(), [first, second, called]);
+            assert_eq!(
+                meld.all_tiles().collect::<Vec<_>>(),
+                [first, second, called]
+            );
             assert!(meld.is_open());
             assert!(!meld.is_kan());
             assert_round_trip(&meld);
@@ -286,7 +386,10 @@ mod tests {
         let a = tile(T::SOU_5, 0);
         let b = tile(T::SOU_5, 1);
         let c = tile(T::SOU_6, 0);
-        assert_eq!(Meld::chi([a, a], c, Seat::WEST), Err(CoreError::DuplicateTile(a)));
+        assert_eq!(
+            Meld::chi([a, a], c, Seat::WEST),
+            Err(CoreError::DuplicateTile(a))
+        );
         assert_eq!(Meld::chi([a, b], c, Seat::WEST), Err(CoreError::InvalidChi));
     }
 
@@ -317,15 +420,33 @@ mod tests {
     fn pon_and_kans_reject_mixed_or_repeated_tiles() {
         let [a, b, c, _] = copies(TileType::SOUTH);
         let other = tile(TileType::WEST, 0);
-        assert_eq!(Meld::pon([a, b], other, Seat::EAST), Err(CoreError::DifferentTileTypes));
-        assert_eq!(Meld::pon([a, b], a, Seat::EAST), Err(CoreError::DuplicateTile(a)));
-        assert_eq!(Meld::ankan([a, b, c, other]), Err(CoreError::DifferentTileTypes));
+        assert_eq!(
+            Meld::pon([a, b], other, Seat::EAST),
+            Err(CoreError::DifferentTileTypes)
+        );
+        assert_eq!(
+            Meld::pon([a, b], a, Seat::EAST),
+            Err(CoreError::DuplicateTile(a))
+        );
+        assert_eq!(
+            Meld::ankan([a, b, c, other]),
+            Err(CoreError::DifferentTileTypes)
+        );
         assert_eq!(Meld::ankan([a, b, c, b]), Err(CoreError::DuplicateTile(b)));
-        assert_eq!(Meld::minkan([a, b, c], other, Seat::EAST), Err(CoreError::DifferentTileTypes));
-        assert_eq!(Meld::minkan([a, b, c], c, Seat::EAST), Err(CoreError::DuplicateTile(c)));
+        assert_eq!(
+            Meld::minkan([a, b, c], other, Seat::EAST),
+            Err(CoreError::DifferentTileTypes)
+        );
+        assert_eq!(
+            Meld::minkan([a, b, c], c, Seat::EAST),
+            Err(CoreError::DuplicateTile(c))
+        );
         let pon = Meld::pon([a, b], c, Seat::EAST).expect("valid pon");
         assert_eq!(pon.upgrade_to_kakan(c), Err(CoreError::DuplicateTile(c)));
-        assert_eq!(pon.upgrade_to_kakan(other), Err(CoreError::DifferentTileTypes));
+        assert_eq!(
+            pon.upgrade_to_kakan(other),
+            Err(CoreError::DifferentTileTypes)
+        );
     }
 
     #[test]
@@ -336,17 +457,28 @@ mod tests {
         let mut melds = Melds::default();
         assert!(melds.is_empty());
         assert_eq!(melds.push(first.clone()), Ok(0));
-        assert_eq!(melds.push(Meld::pon([c, a], b, Seat::SOUTH).expect("pon")), Ok(1));
+        assert_eq!(
+            melds.push(Meld::pon([c, a], b, Seat::SOUTH).expect("pon")),
+            Ok(1)
+        );
         assert_eq!(melds.push(last.clone()), Ok(2));
         assert_eq!(melds.upgrade_pon_to_kakan(1, added), Ok(()));
         assert_eq!(melds.get(0), Some(&first));
         assert_eq!(melds.get(2), Some(&last));
         assert_eq!(melds.as_slice().len(), 3);
-        let upgraded = Meld::Kakan { tiles: [c, a], called: b, from: Seat::SOUTH, added };
+        let upgraded = Meld::Kakan {
+            tiles: [c, a],
+            called: b,
+            from: Seat::SOUTH,
+            added,
+        };
         assert_eq!(melds.get(1), Some(&upgraded));
         assert_eq!(melds.push(upgraded), Err(CoreError::KakanRequiresUpgrade));
         assert_eq!(melds.upgrade_pon_to_kakan(1, added), Err(CoreError::NotPon));
-        assert_eq!(melds.upgrade_pon_to_kakan(3, added), Err(CoreError::InvalidMeldIndex(3)));
+        assert_eq!(
+            melds.upgrade_pon_to_kakan(3, added),
+            Err(CoreError::InvalidMeldIndex(3))
+        );
         assert_round_trip(&melds);
     }
 
@@ -362,7 +494,10 @@ mod tests {
         let pon = Meld::pon([a, b], c, Seat::SOUTH).expect("valid pon");
         let mut melds = Melds::new(vec![chi.clone(), pon]).expect("valid groups");
         let before = melds.clone();
-        assert_eq!(melds.upgrade_pon_to_kakan(1, fourth), Err(CoreError::DuplicateTile(fourth)));
+        assert_eq!(
+            melds.upgrade_pon_to_kakan(1, fourth),
+            Err(CoreError::DuplicateTile(fourth))
+        );
         assert!(matches!(melds.push(chi), Err(CoreError::DuplicateTile(_))));
         assert_eq!(melds, before);
 
@@ -378,10 +513,16 @@ mod tests {
 
     impl SuitForTest {
         fn five_pons() -> Vec<Meld> {
-            [TileType::EAST, TileType::SOUTH, TileType::WEST, TileType::NORTH, TileType::HAKU]
-                .into_iter()
-                .map(pon)
-                .collect()
+            [
+                TileType::EAST,
+                TileType::SOUTH,
+                TileType::WEST,
+                TileType::NORTH,
+                TileType::HAKU,
+            ]
+            .into_iter()
+            .map(pon)
+            .collect()
         }
     }
 
@@ -409,7 +550,10 @@ mod tests {
             let reference = MeldRef::new(Seat::WEST, meld_index).expect("valid reference");
             assert_round_trip(&reference);
         }
-        assert_eq!(MeldRef::new(Seat::WEST, 4), Err(CoreError::InvalidMeldIndex(4)));
+        assert_eq!(
+            MeldRef::new(Seat::WEST, 4),
+            Err(CoreError::InvalidMeldIndex(4))
+        );
         for json in [
             r#"{"seat":27,"meld_index":4}"#,
             r#"{"seat":31,"meld_index":0}"#,

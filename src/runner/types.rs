@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 use crate::core::{Action, Response, Seat, SeatMap};
 use crate::engine::{ChoiceOptions, Engine, NextStep, SubmitStatus, WindowId};
 use crate::engine_log::{
-    MessageId, LogError, SeatCursor, SeatHistoryUpdate, SeatObservation, SeatVisibleChange,
+    LogError, MessageId, SeatCursor, SeatHistoryUpdate, SeatObservation, SeatVisibleChange,
 };
 use crate::rules::RulesError;
 
@@ -27,7 +27,11 @@ pub struct RunnerConfig {
 
 impl Default for RunnerConfig {
     fn default() -> Self {
-        Self { command_capacity: 64, subscriber_capacity: 32, storage_attempts: 3 }
+        Self {
+            command_capacity: 64,
+            subscriber_capacity: 32,
+            storage_attempts: 3,
+        }
     }
 }
 
@@ -41,7 +45,9 @@ impl RunnerConfig {
             return Err(RunnerError::InvalidConfig("invalid subscriber capacity"));
         }
         if self.storage_attempts == 0 {
-            return Err(RunnerError::InvalidConfig("storage_attempts must be positive"));
+            return Err(RunnerError::InvalidConfig(
+                "storage_attempts must be positive",
+            ));
         }
         Ok(())
     }
@@ -59,7 +65,10 @@ pub enum RunnerError {
     InvalidSeat(Seat),
     Log(LogError),
     Store(StoreError),
-    Unconfirmed { message_id: MessageId, cause: Box<RunnerError> },
+    Unconfirmed {
+        message_id: MessageId,
+        cause: Box<RunnerError>,
+    },
     MessageIdsExhausted,
     Task(String),
 }
@@ -76,7 +85,11 @@ impl fmt::Display for RunnerError {
             Self::Log(e) => write!(f, "record error: {e}"),
             Self::Store(e) => write!(f, "store error: {e}"),
             Self::Unconfirmed { message_id, cause } => {
-                write!(f, "message {} has no confirmed receipt: {cause}", message_id.raw())
+                write!(
+                    f,
+                    "message {} has no confirmed receipt: {cause}",
+                    message_id.raw()
+                )
             }
             Self::MessageIdsExhausted => f.write_str("message id space exhausted"),
             Self::Task(detail) => write!(f, "runner task failed: {detail}"),
@@ -97,11 +110,15 @@ impl Error for RunnerError {
 }
 
 impl From<LogError> for RunnerError {
-    fn from(e: LogError) -> Self { Self::Log(e) }
+    fn from(e: LogError) -> Self {
+        Self::Log(e)
+    }
 }
 
 impl From<StoreError> for RunnerError {
-    fn from(e: StoreError) -> Self { Self::Store(e) }
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,8 +171,13 @@ pub struct SeatPrompt {
 
 impl SeatPrompt {
     pub(super) fn current(engine: &Engine, seat: Seat) -> Option<Self> {
-        let NextStep::Choose { window_id, .. } = engine.next() else { return None };
-        engine.options(window_id, seat).map(|options| Self { window_id, options: options.into() })
+        let NextStep::Choose { window_id, .. } = engine.next() else {
+            return None;
+        };
+        engine.options(window_id, seat).map(|options| Self {
+            window_id,
+            options: options.into(),
+        })
     }
 }
 
@@ -172,12 +194,15 @@ impl ServerRequestView {
         let mode = engine.state().config.mode;
         let next = engine.next();
         let pending_options = match &next {
-            NextStep::Choose { window_id, .. } => {
-                SeatMap::from_fn(mode, |seat| engine.options(*window_id, seat).map(SeatOptions::from))
-            }
+            NextStep::Choose { window_id, .. } => SeatMap::from_fn(mode, |seat| {
+                engine.options(*window_id, seat).map(SeatOptions::from)
+            }),
             _ => SeatMap::from_fn(mode, |_| None),
         };
-        Self { next, pending_options }
+        Self {
+            next,
+            pending_options,
+        }
     }
 
     pub fn options(&self, seat: Seat) -> Option<&SeatOptions> {
@@ -230,8 +255,12 @@ pub struct SeatUpdateStream {
 impl SeatUpdateStream {
     /// Delivers all contiguous buffered updates first; reports `Lagged` once upon overflow, then ends the stream.
     pub async fn recv(&mut self) -> Result<Option<SeatUpdate>, SeatStreamError> {
-        if self.ended { return Ok(None); }
-        if let Some(update) = self.rx.recv().await { return Ok(Some(update)); }
+        if self.ended {
+            return Ok(None);
+        }
+        if let Some(update) = self.rx.recv().await {
+            return Ok(Some(update));
+        }
         self.ended = true;
         if self.lagged.load(Ordering::Acquire) {
             Err(SeatStreamError::Lagged)
@@ -250,10 +279,22 @@ impl Subscriber {
     pub(super) fn channel(capacity: usize) -> (Self, SeatUpdateStream) {
         let (tx, rx) = mpsc::channel(capacity);
         let lagged = Arc::new(AtomicBool::new(false));
-        (Self { tx, lagged: Arc::clone(&lagged) }, SeatUpdateStream { rx, lagged, ended: false })
+        (
+            Self {
+                tx,
+                lagged: Arc::clone(&lagged),
+            },
+            SeatUpdateStream {
+                rx,
+                lagged,
+                ended: false,
+            },
+        )
     }
 
-    pub(super) fn is_open(&self) -> bool { !self.tx.is_closed() }
+    pub(super) fn is_open(&self) -> bool {
+        !self.tx.is_closed()
+    }
 
     pub(super) fn deliver(&self, update: &SeatUpdate) -> bool {
         match self.tx.try_send(update.clone()) {

@@ -16,7 +16,7 @@ mod settlement;
 mod state;
 mod tracker;
 mod view;
-pub use view::{PlayerView, PublicPlayer, VisibleRound, VisibleTurn, LegalOptions};
+pub use view::{LegalOptions, PlayerView, PublicPlayer, VisibleRound, VisibleTurn};
 mod window;
 
 pub use change::{DiscardRef, GameChange};
@@ -40,14 +40,17 @@ pub use state::{
 #[cfg(feature = "record")]
 pub(crate) use tracker::TrackedAgariError;
 pub use tracker::{
-    EventTracker, TrackedKan, TrackedPlayer, TrackedResponse, TrackedRound, TrackedTurn, TrackerError,
+    EventTracker, TrackedKan, TrackedPlayer, TrackedResponse, TrackedRound, TrackedTurn,
+    TrackerError,
 };
 pub use window::{can_close_early, lock_response, resolve_window, WindowResolution};
 
 #[cfg(test)]
 mod test_support {
     use super::*;
-    use crate::core::{Discard, GameMode, Hand, KitaTiles, Meld, Seat, SeatMap, Tile, TileType, Wall};
+    use crate::core::{
+        Discard, GameMode, Hand, KitaTiles, Meld, Seat, SeatMap, Tile, TileType, Wall,
+    };
     use crate::rules::{GameConfig, GameLength};
 
     pub(super) fn tile(kind: TileType, copy: u8) -> Tile {
@@ -96,7 +99,9 @@ mod test_support {
     }
 
     pub(super) fn ankan(kind: TileType) -> Meld {
-        Meld::Ankan { tiles: std::array::from_fn(|i| tile(kind, i as u8)) }
+        Meld::Ankan {
+            tiles: std::array::from_fn(|i| tile(kind, i as u8)),
+        }
     }
 
     pub(super) fn wall(front: usize, back: usize) -> Wall {
@@ -104,7 +109,8 @@ mod test_support {
             "tiles": (0u8..136).collect::<Vec<_>>(),
             "front": front,
             "back": back,
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     pub(super) fn sanma_wall(front: usize, back: usize) -> Wall {
@@ -117,13 +123,19 @@ mod test_support {
             "tiles": ids,
             "front": front,
             "back": back,
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     pub(super) fn playing() -> GameState {
-        let mut state =
-            GameState::new(GameConfig::majsoul(GameMode::FourPlayer, GameLength::Hanchan)).unwrap();
-        let GameStage::InRound(round) = &mut state.stage else { unreachable!() };
+        let mut state = GameState::new(GameConfig::majsoul(
+            GameMode::FourPlayer,
+            GameLength::Hanchan,
+        ))
+        .unwrap();
+        let GameStage::InRound(round) = &mut state.stage else {
+            unreachable!()
+        };
         round.play = RoundPlay::Playing {
             wall: wall(52, 135),
             players: SeatMap::from_fn(GameMode::FourPlayer, |_| player("", Vec::new(), Vec::new())),
@@ -134,12 +146,19 @@ mod test_support {
     }
 
     pub(super) fn playing_sanma() -> GameState {
-        let mut state =
-            GameState::new(GameConfig::majsoul(GameMode::ThreePlayer, GameLength::Hanchan)).unwrap();
-        let GameStage::InRound(round) = &mut state.stage else { unreachable!() };
+        let mut state = GameState::new(GameConfig::majsoul(
+            GameMode::ThreePlayer,
+            GameLength::Hanchan,
+        ))
+        .unwrap();
+        let GameStage::InRound(round) = &mut state.stage else {
+            unreachable!()
+        };
         round.play = RoundPlay::Playing {
             wall: sanma_wall(39, 107),
-            players: SeatMap::from_fn(GameMode::ThreePlayer, |_| player("", Vec::new(), Vec::new())),
+            players: SeatMap::from_fn(GameMode::ThreePlayer, |_| {
+                player("", Vec::new(), Vec::new())
+            }),
             revealed_indicator_count: 1,
             phase: Phase::Start,
         };
@@ -147,21 +166,33 @@ mod test_support {
     }
 
     pub(super) fn set_player(state: &mut GameState, seat: Seat, player: PlayerState) {
-        let GameStage::InRound(round) = &mut state.stage else { unreachable!() };
-        let RoundPlay::Playing { players, .. } = &mut round.play else { unreachable!() };
+        let GameStage::InRound(round) = &mut state.stage else {
+            unreachable!()
+        };
+        let RoundPlay::Playing { players, .. } = &mut round.play else {
+            unreachable!()
+        };
         players[seat] = player;
     }
 
     pub(super) fn set_phase(state: &mut GameState, next: Phase) {
-        let GameStage::InRound(round) = &mut state.stage else { unreachable!() };
-        let RoundPlay::Playing { phase, .. } = &mut round.play else { unreachable!() };
+        let GameStage::InRound(round) = &mut state.stage else {
+            unreachable!()
+        };
+        let RoundPlay::Playing { phase, .. } = &mut round.play else {
+            unreachable!()
+        };
         *phase = next;
     }
 
     pub(super) fn set_wall(state: &mut GameState, front: usize, back: usize) {
         let mode = state.config.mode;
-        let GameStage::InRound(round) = &mut state.stage else { unreachable!() };
-        let RoundPlay::Playing { wall: current, .. } = &mut round.play else { unreachable!() };
+        let GameStage::InRound(round) = &mut state.stage else {
+            unreachable!()
+        };
+        let RoundPlay::Playing { wall: current, .. } = &mut round.play else {
+            unreachable!()
+        };
         *current = match mode {
             GameMode::FourPlayer => wall(front, back),
             GameMode::ThreePlayer => sanma_wall(front, back),

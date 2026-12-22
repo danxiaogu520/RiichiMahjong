@@ -1,21 +1,32 @@
 use crate::core::{Seat, SeatMap, Tile, TileType};
 
-use super::state::*;
 use super::legality::{Offer, OfferKind};
+use super::state::*;
 
 /// Inspects the next step, returning `None` for internal automatic phases (useful in single-step tests).
 pub fn try_next_step(state: &GameState) -> Option<NextStep> {
-    let GameStage::InRound(round) = &state.stage else { return Some(NextStep::Finished) };
+    let GameStage::InRound(round) = &state.stage else {
+        return Some(NextStep::Finished);
+    };
     match &round.play {
         RoundPlay::AwaitWall => Some(NextStep::AwaitWall {
             window_id: WindowId::new(state.next_window_id.raw().checked_sub(1)?),
         }),
-        RoundPlay::Playing { phase: Phase::Action(action), .. } => {
+        RoundPlay::Playing {
+            phase: Phase::Action(action),
+            ..
+        } => {
             let mut pending = SeatMap::filled(state.config.mode, false);
             *pending.get_mut(action.window.seat)? = true;
-            Some(NextStep::Choose { window_id: action.window.window_id, pending })
+            Some(NextStep::Choose {
+                window_id: action.window.window_id,
+                pending,
+            })
         }
-        RoundPlay::Playing { phase: Phase::Response(response), .. } => {
+        RoundPlay::Playing {
+            phase: Phase::Response(response),
+            ..
+        } => {
             if response.window.slots.mode() != state.config.mode
                 || response.window.facts.mode() != state.config.mode
                 || !state.config.mode.contains_seat(response.source.seat())
@@ -25,7 +36,10 @@ pub fn try_next_step(state: &GameState) -> Option<NextStep> {
             let pending = SeatMap::from_fn(state.config.mode, |seat| {
                 matches!(response.window.slots[seat], ResponseSlot::Pending { .. })
             });
-            Some(NextStep::Choose { window_id: response.window.window_id, pending })
+            Some(NextStep::Choose {
+                window_id: response.window.window_id,
+                pending,
+            })
         }
         RoundPlay::Playing { .. } => None,
     }
@@ -40,7 +54,9 @@ pub fn options(state: &GameState, window_id: WindowId, seat: Seat) -> Option<Cho
         return None;
     }
     match view.phase {
-        Phase::Action(action) if action.window.window_id == window_id && action.window.seat == seat => {
+        Phase::Action(action)
+            if action.window.window_id == window_id && action.window.seat == seat =>
+        {
             Some(ChoiceOptions::Actions(&action.window.options))
         }
         Phase::Response(response) if response.window.window_id == window_id => {
@@ -59,7 +75,9 @@ pub fn options(state: &GameState, window_id: WindowId, seat: Seat) -> Option<Cho
 pub(super) struct VisibleTiles([u8; 34]);
 
 impl VisibleTiles {
-    pub fn new() -> Self { Self([0; 34]) }
+    pub fn new() -> Self {
+        Self([0; 34])
+    }
 
     pub fn mark(&mut self, tile: Tile) {
         self.0[tile.tile_type().index()] |= 1 << tile.copy_index();
@@ -69,21 +87,36 @@ impl VisibleTiles {
         self.0[tile.tile_type().index()] & (1 << tile.copy_index()) != 0
     }
 
-    pub fn player(&mut self, hand: Option<&crate::core::Hand>, melds: &crate::core::Melds,
-        discards: &crate::core::Discards, kita: &crate::core::KitaTiles) {
+    pub fn player(
+        &mut self,
+        hand: Option<&crate::core::Hand>,
+        melds: &crate::core::Melds,
+        discards: &crate::core::Discards,
+        kita: &crate::core::KitaTiles,
+    ) {
         if let Some(hand) = hand {
-            for &tile in hand.tiles() { self.mark(tile); }
+            for &tile in hand.tiles() {
+                self.mark(tile);
+            }
         }
-        for d in discards.as_slice() { self.mark(d.tile); }
+        for d in discards.as_slice() {
+            self.mark(d.tile);
+        }
         for meld in melds.as_slice() {
-            for tile in meld.all_tiles() { self.mark(tile); }
+            for tile in meld.all_tiles() {
+                self.mark(tile);
+            }
         }
-        for &tile in kita.as_slice() { self.mark(tile); }
+        for &tile in kita.as_slice() {
+            self.mark(tile);
+        }
     }
 
     pub fn offer(&mut self, offer: Offer) {
         if let OfferKind::Ankan(tiles) = offer.kind {
-            for tile in tiles { self.mark(tile); }
+            for tile in tiles {
+                self.mark(tile);
+            }
         } else {
             self.mark(offer.tile);
         }
@@ -93,7 +126,11 @@ impl VisibleTiles {
         TileType::all().flat_map(|kind| {
             let mask = self.0[kind.index()];
             (0..4).filter_map(move |copy| {
-                if mask & (1 << copy) != 0 { kind.with_copy(copy) } else { None }
+                if mask & (1 << copy) != 0 {
+                    kind.with_copy(copy)
+                } else {
+                    None
+                }
             })
         })
     }
@@ -119,30 +156,48 @@ fn visible_set(round: &RoundView<'_>, observer: Seat) -> VisibleTiles {
     let mut seen = VisibleTiles::new();
     for &seat in round.mode().seats() {
         let p = &round.players[seat];
-        seen.player((seat == observer).then_some(&p.hand), &p.melds, &p.discards, &p.kita);
+        seen.player(
+            (seat == observer).then_some(&p.hand),
+            &p.melds,
+            &p.discards,
+            &p.kita,
+        );
     }
     for index in 0..usize::from(round.revealed_indicator_count) {
-        if let Some(tile) = round.wall.dora_indicator(index) { seen.mark(tile); }
+        if let Some(tile) = round.wall.dora_indicator(index) {
+            seen.mark(tile);
+        }
     }
     match round.phase {
         Phase::Action(ActionPhase {
-            turn: ActionTurn::AfterDraw { drawn_tile, .. }, window,
+            turn: ActionTurn::AfterDraw { drawn_tile, .. },
+            window,
         }) if window.seat == observer => seen.mark(*drawn_tile),
         Phase::Response(response) => {
-            if let Some(offer) = response.source.offer(round) { seen.offer(offer); }
+            if let Some(offer) = response.source.offer(round) {
+                seen.offer(offer);
+            }
             match response.source {
-                ResponseSource::Kan { seat, drawn_tile, .. }
-                | ResponseSource::Kita { seat, drawn_tile, .. } if seat == observer => seen.mark(drawn_tile),
+                ResponseSource::Kan {
+                    seat, drawn_tile, ..
+                }
+                | ResponseSource::Kita {
+                    seat, drawn_tile, ..
+                } if seat == observer => seen.mark(drawn_tile),
                 _ => {}
             }
         }
         Phase::End { result, .. } => {
             if let Some(details) = &result.agari {
                 seen.mark(details.winning_tile);
-                for &tile in &details.ura_indicators { seen.mark(tile); }
+                for &tile in &details.ura_indicators {
+                    seen.mark(tile);
+                }
             }
             for hand in result.revealed_hands.values().flatten() {
-                for &tile in hand.tiles() { seen.mark(tile); }
+                for &tile in hand.tiles() {
+                    seen.mark(tile);
+                }
             }
         }
         _ => {}
@@ -216,22 +271,36 @@ mod tests {
             slots: SeatMap::from_fn(GameMode::FourPlayer, |_| ResponseSlot::Ineligible),
         };
         for seat in [Seat::SOUTH, Seat::WEST] {
-            window.slots[seat] = ResponseSlot::Pending { options: vec![Response::Ron, Response::Pass] };
+            window.slots[seat] = ResponseSlot::Pending {
+                options: vec![Response::Ron, Response::Pass],
+            };
         }
         lock_response(&mut window, Seat::SOUTH, Response::Pass).unwrap();
-        set_phase(&mut game, Phase::Response(ResponsePhase {
-            source: ResponseSource::Discard {
-                seat: Seat::EAST, discard_index: 0, origin: DiscardOrigin::AfterCall, pending_riichi: None,
-            },
-            window,
-        }));
+        set_phase(
+            &mut game,
+            Phase::Response(ResponsePhase {
+                source: ResponseSource::Discard {
+                    seat: Seat::EAST,
+                    discard_index: 0,
+                    origin: DiscardOrigin::AfterCall,
+                    pending_riichi: None,
+                },
+                window,
+            }),
+        );
         assert_eq!(
             next_step(&game).unwrap(),
-            NextStep::Choose { window_id: id, pending: SeatMap::new_four([false, false, true, false]) }
+            NextStep::Choose {
+                window_id: id,
+                pending: SeatMap::new_four([false, false, true, false])
+            }
         );
         assert_eq!(options(&game, id, Seat::SOUTH), None);
         assert_eq!(options(&game, WindowId::new(16), Seat::WEST), None);
-        assert_eq!(options(&game, id, Seat::WEST), Some(ChoiceOptions::Responses(&[Response::Ron, Response::Pass])));
+        assert_eq!(
+            options(&game, id, Seat::WEST),
+            Some(ChoiceOptions::Responses(&[Response::Ron, Response::Pass]))
+        );
     }
 
     #[test]
@@ -240,18 +309,37 @@ mod tests {
         let kind = TileType::MAN_5;
         let called = tile(kind, 0);
         let discard = Discard {
-            tile: called, kind: DiscardKind::Tedashi,
-            called_by: Some(MeldRef { seat: Seat::SOUTH, meld_index: 0 }),
+            tile: called,
+            kind: DiscardKind::Tedashi,
+            called_by: Some(MeldRef {
+                seat: Seat::SOUTH,
+                meld_index: 0,
+            }),
         };
         set_player(&mut game, Seat::EAST, player("1p", vec![], vec![discard]));
-        let pon = Meld::Pon { tiles: [tile(kind, 1), tile(kind, 2)], called, from: Seat::EAST };
+        let pon = Meld::Pon {
+            tiles: [tile(kind, 1), tile(kind, 2)],
+            called,
+            from: Seat::EAST,
+        };
         set_player(&mut game, Seat::SOUTH, player("2s", vec![pon], vec![]));
         let drawn = tile(kind, 3);
         let id = WindowId::new(30);
-        set_phase(&mut game, Phase::Action(ActionPhase {
-            turn: ActionTurn::AfterDraw { drawn_tile: drawn, rinshan: false, rinshan_pao: None },
-            window: ActionWindow { window_id: id, seat: Seat::SOUTH, options: vec![Action::Discard(drawn)] },
-        }));
+        set_phase(
+            &mut game,
+            Phase::Action(ActionPhase {
+                turn: ActionTurn::AfterDraw {
+                    drawn_tile: drawn,
+                    rinshan: false,
+                    rinshan_pao: None,
+                },
+                window: ActionWindow {
+                    window_id: id,
+                    seat: Seat::SOUTH,
+                    options: vec![Action::Discard(drawn)],
+                },
+            }),
+        );
 
         let east = visible_tiles(&game, Seat::EAST).unwrap();
         let south = visible_tiles(&game, Seat::SOUTH).unwrap();
@@ -260,15 +348,24 @@ mod tests {
         assert!(south.contains(&drawn));
         assert!(!east.contains(&tile(TileType::SOU_2, 0)));
         assert!(!south.contains(&tile(TileType::PIN_1, 0)));
-        assert_eq!(remaining_invisible(&game, Seat::EAST).unwrap()[kind.index()], 1);
-        assert_eq!(remaining_invisible(&game, Seat::SOUTH).unwrap()[kind.index()], 0);
+        assert_eq!(
+            remaining_invisible(&game, Seat::EAST).unwrap()[kind.index()],
+            1
+        );
+        assert_eq!(
+            remaining_invisible(&game, Seat::SOUTH).unwrap()[kind.index()],
+            0
+        );
 
         let view = game.round_view().unwrap();
         assert!(east.contains(&view.wall.dora_indicator(0).unwrap()));
         assert!(!east.contains(&view.wall.dora_indicator(1).unwrap()));
         assert!(!east.contains(&view.wall.ura_indicator(0).unwrap()));
         assert_eq!(options(&game, id, Seat::EAST), None);
-        assert_eq!(options(&game, id, Seat::SOUTH), Some(ChoiceOptions::Actions(&[Action::Discard(drawn)])));
+        assert_eq!(
+            options(&game, id, Seat::SOUTH),
+            Some(ChoiceOptions::Actions(&[Action::Discard(drawn)]))
+        );
     }
 
     #[test]
@@ -276,22 +373,27 @@ mod tests {
         let mut game = playing();
         let added = tile(TileType::MAN_6, 3);
         let drawn = tile(TileType::PIN_2, 1);
-        set_phase(&mut game, Phase::Response(ResponsePhase {
-            source: ResponseSource::Kan {
-                seat: Seat::SOUTH, drawn_tile: drawn, rinshan: false,
-                proposal: KanProposal::Kakan {
-                    tile: added,
-                    meld_index: 0,
-                    pon_tiles: [tile(TileType::MAN_6, 0), tile(TileType::MAN_6, 1)],
-                    pon_called: tile(TileType::MAN_6, 2),
+        set_phase(
+            &mut game,
+            Phase::Response(ResponsePhase {
+                source: ResponseSource::Kan {
+                    seat: Seat::SOUTH,
+                    drawn_tile: drawn,
+                    rinshan: false,
+                    proposal: KanProposal::Kakan {
+                        tile: added,
+                        meld_index: 0,
+                        pon_tiles: [tile(TileType::MAN_6, 0), tile(TileType::MAN_6, 1)],
+                        pon_called: tile(TileType::MAN_6, 2),
+                    },
                 },
-            },
-            window: ResponseWindow {
-                window_id: WindowId::new(8),
-                slots: SeatMap::from_fn(GameMode::FourPlayer, |_| ResponseSlot::Ineligible),
-                facts: SeatMap::filled(GameMode::FourPlayer, ResponseFacts::default()),
-            },
-        }));
+                window: ResponseWindow {
+                    window_id: WindowId::new(8),
+                    slots: SeatMap::from_fn(GameMode::FourPlayer, |_| ResponseSlot::Ineligible),
+                    facts: SeatMap::filled(GameMode::FourPlayer, ResponseFacts::default()),
+                },
+            }),
+        );
         let west = visible_tiles(&game, Seat::WEST).unwrap();
         assert!(west.contains(&added));
         assert!(!west.contains(&drawn));
@@ -311,17 +413,28 @@ mod tests {
         assert!(action_window(&view, id, Seat::NORTH, &turn).is_none());
         assert!(agari_context(&view, Seat::NORTH, AgariMethod::Ron).is_none());
         let source = ResponseSource::Kita {
-            seat: Seat::NORTH, tile: tile(TileType::NORTH, 0),
-            drawn_tile: tile(TileType::PIN_1, 0), rinshan: false,
+            seat: Seat::NORTH,
+            tile: tile(TileType::NORTH, 0),
+            drawn_tile: tile(TileType::PIN_1, 0),
+            rinshan: false,
         };
         assert!(response_window(&view, id, &source).is_none());
         assert!(source.agari_method(&view, Seat::EAST).is_none());
-        set_phase(&mut game, Phase::Action(ActionPhase {
-            turn,
-            window: ActionWindow { window_id: id, seat: Seat::NORTH, options: vec![] },
-        }));
+        set_phase(
+            &mut game,
+            Phase::Action(ActionPhase {
+                turn,
+                window: ActionWindow {
+                    window_id: id,
+                    seat: Seat::NORTH,
+                    options: vec![],
+                },
+            }),
+        );
         assert_eq!(next_step(&game), None);
-        let GameStage::InRound(round) = &mut game.stage else { unreachable!() };
+        let GameStage::InRound(round) = &mut game.stage else {
+            unreachable!()
+        };
         round.kyoku = 0;
         assert!(game.round_view().is_none());
     }
@@ -331,19 +444,22 @@ mod tests {
         let mut game = playing_sanma();
         let kita_tile = tile(TileType::NORTH, 0);
         let drawn = tile(TileType::PIN_2, 1);
-        set_phase(&mut game, Phase::Response(ResponsePhase {
-            source: ResponseSource::Kita {
-                seat: Seat::SOUTH,
-                drawn_tile: drawn,
-                rinshan: false,
-                tile: kita_tile,
-            },
-            window: ResponseWindow {
-                window_id: WindowId::new(9),
-                slots: SeatMap::from_fn(GameMode::ThreePlayer, |_| ResponseSlot::Ineligible),
-                facts: SeatMap::filled(GameMode::ThreePlayer, ResponseFacts::default()),
-            },
-        }));
+        set_phase(
+            &mut game,
+            Phase::Response(ResponsePhase {
+                source: ResponseSource::Kita {
+                    seat: Seat::SOUTH,
+                    drawn_tile: drawn,
+                    rinshan: false,
+                    tile: kita_tile,
+                },
+                window: ResponseWindow {
+                    window_id: WindowId::new(9),
+                    slots: SeatMap::from_fn(GameMode::ThreePlayer, |_| ResponseSlot::Ineligible),
+                    facts: SeatMap::filled(GameMode::ThreePlayer, ResponseFacts::default()),
+                },
+            }),
+        );
 
         assert!(visible_tiles(&game, Seat::NORTH).is_none());
         assert!(remaining_invisible(&game, Seat::NORTH).is_none());
@@ -363,8 +479,11 @@ mod tests {
 
     #[test]
     fn awaiting_wall_has_no_visible_table() {
-        let game = GameState::new(GameConfig::tenhou(GameMode::FourPlayer, GameLength::Hanchan))
-            .unwrap();
+        let game = GameState::new(GameConfig::tenhou(
+            GameMode::FourPlayer,
+            GameLength::Hanchan,
+        ))
+        .unwrap();
         assert!(visible_tiles(&game, Seat::EAST).is_none());
         assert!(remaining_invisible(&game, Seat::EAST).is_none());
         assert!(options(&game, WindowId::new(1), Seat::EAST).is_none());

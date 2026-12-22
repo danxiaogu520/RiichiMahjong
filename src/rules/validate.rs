@@ -260,25 +260,46 @@ mod tests {
     #[test]
     fn zero_honba_is_distinct_from_no_honba() {
         let mut config = GameConfig::npm();
-        config.settlement.honba = Some(HonbaRules { ron: 0, tsumo_per_payer: 100 });
+        config.settlement.honba = Some(HonbaRules {
+            ron: 0,
+            tsumo_per_payer: 100,
+        });
         assert_eq!(config.validate(), Err(RulesError::ZeroHonbaPoints));
-        config.settlement.honba = Some(HonbaRules { ron: 300, tsumo_per_payer: 0 });
+        config.settlement.honba = Some(HonbaRules {
+            ron: 300,
+            tsumo_per_payer: 0,
+        });
         assert_eq!(config.validate(), Err(RulesError::ZeroHonbaPoints));
         config.settlement.honba = None;
         assert_eq!(config.validate(), Ok(()));
-        config.settlement.honba = Some(HonbaRules { ron: 300, tsumo_per_payer: 100 });
+        config.settlement.honba = Some(HonbaRules {
+            ron: 300,
+            tsumo_per_payer: 100,
+        });
         assert_eq!(config.validate(), Ok(()));
     }
 
     #[test]
     fn aka_dora_rules_validate_counts_emptiness_and_mode_tiles() {
         let mut four = GameConfig::majsoul(GameMode::FourPlayer, GameLength::Hanchan);
-        four.agari.aka_dora = AkaDora::RedFives { man: 0, pin: 0, sou: 0 };
+        four.agari.aka_dora = AkaDora::RedFives {
+            man: 0,
+            pin: 0,
+            sou: 0,
+        };
         assert_eq!(four.validate(), Err(RulesError::EmptyAkaDora));
-        four.agari.aka_dora = AkaDora::RedFives { man: 1, pin: 5, sou: 1 };
+        four.agari.aka_dora = AkaDora::RedFives {
+            man: 1,
+            pin: 5,
+            sou: 1,
+        };
         assert_eq!(
             four.validate(),
-            Err(RulesError::InvalidAkaCount { man: 1, pin: 5, sou: 1 })
+            Err(RulesError::InvalidAkaCount {
+                man: 1,
+                pin: 5,
+                sou: 1
+            })
         );
         four.agari.aka_dora = AkaDora::Custom(AkaTileSet::EMPTY);
         assert_eq!(four.validate(), Err(RulesError::EmptyAkaDora));
@@ -350,7 +371,8 @@ mod tests {
         assert_eq!(four.validate(), Err(RulesError::KitaRequiresThreePlayer));
 
         let mut four_bad_placement = GameConfig::majsoul(GameMode::FourPlayer, GameLength::Hanchan);
-        four_bad_placement.ranking.placement = PlacementBonus::Fixed(PlacementRow::Three([15_000, 0, -15_000]));
+        four_bad_placement.ranking.placement =
+            PlacementBonus::Fixed(PlacementRow::Three([15_000, 0, -15_000]));
         assert_eq!(
             four_bad_placement.validate(),
             Err(RulesError::PlacementModeMismatch {
@@ -390,7 +412,8 @@ mod tests {
         );
         three.play.abortive_draw.triple_ron = false;
 
-        three.ranking.placement = PlacementBonus::Fixed(PlacementRow::Four([15_000, 5_000, -5_000, -15_000]));
+        three.ranking.placement =
+            PlacementBonus::Fixed(PlacementRow::Four([15_000, 5_000, -5_000, -15_000]));
         assert_eq!(
             three.validate(),
             Err(RulesError::PlacementModeMismatch {
@@ -404,19 +427,38 @@ mod tests {
     fn every_target_consumer_requires_a_target_independently() {
         let mut config = GameConfig::npm();
         for extension in [false, true] {
-            for on_agari in [DealerStop::Disabled, DealerStop::First, DealerStop::FirstAtTarget] {
-                for on_tenpai in [DealerStop::Disabled, DealerStop::First, DealerStop::FirstAtTarget] {
+            for on_agari in [
+                DealerStop::Disabled,
+                DealerStop::First,
+                DealerStop::FirstAtTarget,
+            ] {
+                for on_tenpai in [
+                    DealerStop::Disabled,
+                    DealerStop::First,
+                    DealerStop::FirstAtTarget,
+                ] {
                     config.end.extend_one_wind = extension;
-                    config.end.last_dealer = LastDealerRules { on_agari, on_tenpai };
-                    let needs_target = extension
-                        || [on_agari, on_tenpai].contains(&DealerStop::FirstAtTarget);
+                    config.end.last_dealer = LastDealerRules {
+                        on_agari,
+                        on_tenpai,
+                    };
+                    let needs_target =
+                        extension || [on_agari, on_tenpai].contains(&DealerStop::FirstAtTarget);
 
                     config.end.target_points = None;
-                    let expected = if needs_target { Err(RulesError::MissingTargetPoints) } else { Ok(()) };
+                    let expected = if needs_target {
+                        Err(RulesError::MissingTargetPoints)
+                    } else {
+                        Ok(())
+                    };
                     assert_eq!(config.validate(), expected);
 
                     config.end.target_points = Some(30_000);
-                    let expected = if needs_target { Ok(()) } else { Err(RulesError::UnusedTargetPoints) };
+                    let expected = if needs_target {
+                        Ok(())
+                    } else {
+                        Err(RulesError::UnusedTargetPoints)
+                    };
                     assert_eq!(config.validate(), expected);
                 }
             }
@@ -497,10 +539,16 @@ mod tests {
         assert_eq!(config.validate(), Ok(()));
 
         for invalid in [i32::MIN, i32::MAX] {
-            config.ranking.placement = PlacementBonus::Fixed(PlacementRow::Four([high, invalid, 0, low]));
-            assert_eq!(config.validate(), Err(RulesError::InvalidTieUnit {
-                points: invalid, place: 2, floating_count: None,
-            }));
+            config.ranking.placement =
+                PlacementBonus::Fixed(PlacementRow::Four([high, invalid, 0, low]));
+            assert_eq!(
+                config.validate(),
+                Err(RulesError::InvalidTieUnit {
+                    points: invalid,
+                    place: 2,
+                    floating_count: None,
+                })
+            );
 
             let mut by_count = [[high, 0, 0, low]; 5];
             by_count[4][2] = invalid;
@@ -508,9 +556,14 @@ mod tests {
                 threshold: 30_000,
                 by_count: FloatingBonus::Four(by_count),
             };
-            assert_eq!(config.validate(), Err(RulesError::InvalidTieUnit {
-                points: invalid, place: 3, floating_count: Some(4),
-            }));
+            assert_eq!(
+                config.validate(),
+                Err(RulesError::InvalidTieUnit {
+                    points: invalid,
+                    place: 3,
+                    floating_count: Some(4),
+                })
+            );
         }
     }
 
@@ -547,25 +600,49 @@ mod tests {
         let errors = [
             RulesError::ZeroHonbaPoints,
             RulesError::EmptyAkaDora,
-            RulesError::InvalidAkaCount { man: 5, pin: 1, sou: 1 },
+            RulesError::InvalidAkaCount {
+                man: 5,
+                pin: 1,
+                sou: 1,
+            },
             RulesError::AkaTileOutsideMode {
                 mode: GameMode::ThreePlayer,
                 tile: TileType::MAN_5.with_copy(0).unwrap(),
             },
-            RulesError::IndivisibleNotenPool { mode: GameMode::FourPlayer, points: 3 },
-            RulesError::IndivisibleNotenPool { mode: GameMode::ThreePlayer, points: 3 },
+            RulesError::IndivisibleNotenPool {
+                mode: GameMode::FourPlayer,
+                points: 3,
+            },
+            RulesError::IndivisibleNotenPool {
+                mode: GameMode::ThreePlayer,
+                points: 3,
+            },
             RulesError::MissingTargetPoints,
             RulesError::UnusedTargetPoints,
             RulesError::KitaRequiresThreePlayer,
-            RulesError::UnsupportedAbortiveDraw { kind: AbortiveDrawKind::FourWindDiscards },
-            RulesError::UnsupportedAbortiveDraw { kind: AbortiveDrawKind::FourRiichi },
-            RulesError::UnsupportedAbortiveDraw { kind: AbortiveDrawKind::TripleRon },
+            RulesError::UnsupportedAbortiveDraw {
+                kind: AbortiveDrawKind::FourWindDiscards,
+            },
+            RulesError::UnsupportedAbortiveDraw {
+                kind: AbortiveDrawKind::FourRiichi,
+            },
+            RulesError::UnsupportedAbortiveDraw {
+                kind: AbortiveDrawKind::TripleRon,
+            },
             RulesError::PlacementModeMismatch {
                 expected: GameMode::ThreePlayer,
                 found: GameMode::FourPlayer,
             },
-            RulesError::InvalidTieUnit { points: -1, place: 4, floating_count: None },
-            RulesError::InvalidTieUnit { points: 1, place: 1, floating_count: Some(0) },
+            RulesError::InvalidTieUnit {
+                points: -1,
+                place: 4,
+                floating_count: None,
+            },
+            RulesError::InvalidTieUnit {
+                points: 1,
+                place: 1,
+                floating_count: Some(0),
+            },
         ];
 
         for error in errors {
@@ -573,13 +650,15 @@ mod tests {
             assert!(!as_error.to_string().is_empty());
             assert!(as_error.source().is_none());
             let value = serde_json::to_value(&error).expect("serialize rule error");
-            let decoded: RulesError = serde_json::from_value(value).expect("deserialize rule error");
+            let decoded: RulesError =
+                serde_json::from_value(value).expect("deserialize rule error");
             assert_eq!(decoded, error);
         }
 
         let missing = json!({"invalid_tie_unit": {"points": 1, "place": 2}});
         assert!(serde_json::from_value::<RulesError>(missing).is_err());
-        let extra = json!({"indivisible_noten_pool": {"mode": "four_player", "points": 3, "extra": true}});
+        let extra =
+            json!({"indivisible_noten_pool": {"mode": "four_player", "points": 3, "extra": true}});
         assert!(serde_json::from_value::<RulesError>(extra).is_err());
     }
 }

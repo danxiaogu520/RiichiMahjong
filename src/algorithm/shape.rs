@@ -148,9 +148,16 @@ fn sequence_wait(start: TileType, winning_tile: TileType) -> Option<WaitKind> {
 /// A visitor may borrow the canonical group slice for the duration of one call.
 #[derive(Clone, Copy)]
 pub(crate) enum ShapeRef<'a> {
-    Standard { pair: TileType, groups: &'a [ClosedGroup] },
-    Chiitoitsu { pairs: [TileType; 7] },
-    Kokushi { pair: TileType },
+    Standard {
+        pair: TileType,
+        groups: &'a [ClosedGroup],
+    },
+    Chiitoitsu {
+        pairs: [TileType; 7],
+    },
+    Kokushi {
+        pair: TileType,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -164,12 +171,16 @@ impl CandidateRef<'_> {
     fn into_owned(self) -> AgariCandidate {
         let shape = match self.shape {
             ShapeRef::Standard { pair, groups } => AgariShape::Standard {
-                pair, groups: groups.to_vec(),
+                pair,
+                groups: groups.to_vec(),
             },
             ShapeRef::Chiitoitsu { pairs } => AgariShape::Chiitoitsu { pairs },
             ShapeRef::Kokushi { pair } => AgariShape::Kokushi { pair },
         };
-        AgariCandidate { shape, placement: self.placement }
+        AgariCandidate {
+            shape,
+            placement: self.placement,
+        }
     }
 }
 
@@ -179,8 +190,10 @@ const ORPHANS: u64 = 0x101 | (0x101 << 9) | (0x101 << 18) | (0x7f << 27);
 fn suit_totals(counts: &TileCounts) -> [u8; 4] {
     let a = counts.as_array();
     [
-        a[..9].iter().sum(), a[9..18].iter().sum(),
-        a[18..27].iter().sum(), a[27..].iter().sum(),
+        a[..9].iter().sum(),
+        a[9..18].iter().sum(),
+        a[18..27].iter().sum(),
+        a[27..].iter().sum(),
     ]
 }
 
@@ -227,9 +240,15 @@ impl WaitSearch {
         let mut full = 0u64;
         for (i, &n) in counts.as_array().iter().enumerate() {
             let bit = 1u64 << i;
-            if n > 0 { held |= bit; }
-            if n >= 2 { paired |= bit; }
-            if n == 4 { full |= bit; }
+            if n > 0 {
+                held |= bit;
+            }
+            if n >= 2 {
+                paired |= bit;
+            }
+            if n == 4 {
+                full |= bit;
+            }
         }
 
         let mut standard = 0;
@@ -238,7 +257,11 @@ impl WaitSearch {
                 let local = held & lane;
                 // A sequence completed by a new kind has at least one
                 // immediately adjacent held rank in this same number suit.
-                let neighbors = if s < 3 { (local >> 1) | (local << 1) } else { 0 };
+                let neighbors = if s < 3 {
+                    (local >> 1) | (local << 1)
+                } else {
+                    0
+                };
                 standard |= (local | neighbors) & lane;
             }
         }
@@ -269,9 +292,13 @@ impl<F: FnMut(CandidateRef<'_>) -> bool> StandardSearch<'_, F> {
     fn placements(&mut self, pair: TileType, depth: usize) -> bool {
         let groups = &self.groups[..depth];
         let shape = ShapeRef::Standard { pair, groups };
-        if pair == self.winning_tile && (self.visit)(CandidateRef {
-            shape, placement: AgariTilePlacement::Pair, wait: WaitKind::Tanki,
-        }) {
+        if pair == self.winning_tile
+            && (self.visit)(CandidateRef {
+                shape,
+                placement: AgariTilePlacement::Pair,
+                wait: WaitKind::Tanki,
+            })
+        {
             return true;
         }
 
@@ -284,9 +311,13 @@ impl<F: FnMut(CandidateRef<'_>) -> bool> StandardSearch<'_, F> {
                 ClosedGroup::Sequence(start) => sequence_wait(start, self.winning_tile),
                 ClosedGroup::Triplet(_) => None,
             };
-            if wait.is_some_and(|wait| (self.visit)(CandidateRef {
-                shape, placement: AgariTilePlacement::Group(index), wait,
-            })) {
+            if wait.is_some_and(|wait| {
+                (self.visit)(CandidateRef {
+                    shape,
+                    placement: AgariTilePlacement::Group(index),
+                    wait,
+                })
+            }) {
                 return true;
             }
         }
@@ -302,21 +333,32 @@ impl<F: FnMut(CandidateRef<'_>) -> bool> StandardSearch<'_, F> {
         // ClosedGroup orders a sequence before a triplet starting at the same
         // rank. Enumerating only that order also avoids duplicate leaves.
         let sequence_allowed = depth == 0 || self.groups[depth - 1] != ClosedGroup::Triplet(tile);
-        if sequence_allowed && i < 27 && i % 9 <= 6
-            && self.tiles[i + 1] != 0 && self.tiles[i + 2] != 0
+        if sequence_allowed
+            && i < 27
+            && i % 9 <= 6
+            && self.tiles[i + 1] != 0
+            && self.tiles[i + 2] != 0
         {
             self.groups[depth] = ClosedGroup::Sequence(tile);
-            for n in &mut self.tiles[i..i + 3] { *n -= 1; }
+            for n in &mut self.tiles[i..i + 3] {
+                *n -= 1;
+            }
             let stop = self.split(i, depth + 1, pair);
-            for n in &mut self.tiles[i..i + 3] { *n += 1; }
-            if stop { return true; }
+            for n in &mut self.tiles[i..i + 3] {
+                *n += 1;
+            }
+            if stop {
+                return true;
+            }
         }
         if self.tiles[i] >= 3 {
             self.groups[depth] = ClosedGroup::Triplet(tile);
             self.tiles[i] -= 3;
             let stop = self.split(i, depth + 1, pair);
             self.tiles[i] += 3;
-            if stop { return true; }
+            if stop {
+                return true;
+            }
         }
         false
     }
@@ -330,7 +372,9 @@ impl<F: FnMut(CandidateRef<'_>) -> bool> StandardSearch<'_, F> {
                 self.tiles[i] -= 2;
                 let stop = self.split(0, 0, pair);
                 self.tiles[i] += 2;
-                if stop { return true; }
+                if stop {
+                    return true;
+                }
             }
         }
         false
@@ -338,18 +382,23 @@ impl<F: FnMut(CandidateRef<'_>) -> bool> StandardSearch<'_, F> {
 }
 
 pub(crate) fn is_kokushi_with(counts: &TileCounts, winning_tile: TileType) -> bool {
-    if !winning_tile.is_terminal_or_honor() || counts.total() != 13 || counts.get(winning_tile) >= 2 {
+    if !winning_tile.is_terminal_or_honor() || counts.total() != 13 || counts.get(winning_tile) >= 2
+    {
         return false;
     }
     let mut held = 0;
     for (i, &n) in counts.as_array().iter().enumerate() {
-        if n != 0 { held |= 1u64 << i; }
+        if n != 0 {
+            held |= 1u64 << i;
+        }
     }
     TileMask::from_low_bits(kokushi_wait_bits(held)).contains(winning_tile)
 }
 
 fn visit_seven_pairs(
-    counts: &TileCounts, winning_tile: TileType, visit: &mut impl FnMut(CandidateRef<'_>) -> bool,
+    counts: &TileCounts,
+    winning_tile: TileType,
+    visit: &mut impl FnMut(CandidateRef<'_>) -> bool,
 ) -> bool {
     if counts.get(winning_tile) != 1 {
         return false;
@@ -375,7 +424,10 @@ fn visit_seven_pairs(
 }
 
 fn visit_with_pair_block(
-    counts: &TileCounts, winning_tile: TileType, pair: Option<usize>, check_special: bool,
+    counts: &TileCounts,
+    winning_tile: TileType,
+    pair: Option<usize>,
+    check_special: bool,
     visit: &mut impl FnMut(CandidateRef<'_>) -> bool,
 ) -> bool {
     if let Some(block) = pair {
@@ -386,7 +438,9 @@ fn visit_with_pair_block(
             visit,
         };
         search.tiles[winning_tile.index()] += 1;
-        if search.visit_pairs(block) { return true; }
+        if search.visit_pairs(block) {
+            return true;
+        }
     }
     if !check_special {
         return false;
@@ -396,12 +450,26 @@ fn visit_with_pair_block(
     }
     if is_kokushi_with(counts, winning_tile) {
         let (pair, placement, wait) = if counts.get(winning_tile) == 1 {
-            (winning_tile, AgariTilePlacement::Pair, WaitKind::KokushiThirteen)
+            (
+                winning_tile,
+                AgariTilePlacement::Pair,
+                WaitKind::KokushiThirteen,
+            )
         } else {
-            let pair = TileType::all().find(|&t| counts.get(t) == 2).expect("kokushi pair");
-            (pair, AgariTilePlacement::KokushiMissingTile, WaitKind::KokushiSingle)
+            let pair = TileType::all()
+                .find(|&t| counts.get(t) == 2)
+                .expect("kokushi pair");
+            (
+                pair,
+                AgariTilePlacement::KokushiMissingTile,
+                WaitKind::KokushiSingle,
+            )
         };
-        return visit(CandidateRef { shape: ShapeRef::Kokushi { pair }, placement, wait });
+        return visit(CandidateRef {
+            shape: ShapeRef::Kokushi { pair },
+            placement,
+            wait,
+        });
     }
     false
 }
@@ -410,7 +478,9 @@ fn visit_with_pair_block(
 /// refers to canonical group order. Global candidate ordering belongs to
 /// the public collecting API.
 pub(crate) fn visit_candidates(
-    counts: &TileCounts, winning_tile: TileType, mut visit: impl FnMut(CandidateRef<'_>) -> bool,
+    counts: &TileCounts,
+    winning_tile: TileType,
+    mut visit: impl FnMut(CandidateRef<'_>) -> bool,
 ) -> bool {
     if counts.get(winning_tile) == 4 {
         return false;
@@ -421,8 +491,11 @@ pub(crate) fn visit_candidates(
         return false;
     }
     visit_with_pair_block(
-        counts, winning_tile, pair_block(&totals, winning_tile.index() / 9),
-        total == 13, &mut visit,
+        counts,
+        winning_tile,
+        pair_block(&totals, winning_tile.index() / 9),
+        total == 13,
+        &mut visit,
     )
 }
 
@@ -450,12 +523,18 @@ pub(super) fn tenpai_wait_mask(counts: &TileCounts) -> TileMask {
     let remaining = search.standard.difference(result);
     if remaining.len() == 1 {
         let tile = remaining.iter().next().expect("single candidate");
-        if is_complete_with(counts, tile) { result.insert(tile); }
+        if is_complete_with(counts, tile) {
+            result.insert(tile);
+        }
         return result;
     }
     for tile in remaining {
         if visit_with_pair_block(
-            counts, tile, search.pair_blocks[tile.index() / 9], false, &mut |_| true,
+            counts,
+            tile,
+            search.pair_blocks[tile.index() / 9],
+            false,
+            &mut |_| true,
         ) {
             result.insert(tile);
         }
@@ -473,8 +552,13 @@ pub fn wait_mask(counts: &TileCounts) -> TileMask {
 }
 
 const WAIT_KINDS: [WaitKind; 7] = [
-    WaitKind::Ryanmen, WaitKind::Shanpon, WaitKind::Kanchan, WaitKind::Penchan,
-    WaitKind::Tanki, WaitKind::KokushiSingle, WaitKind::KokushiThirteen,
+    WaitKind::Ryanmen,
+    WaitKind::Shanpon,
+    WaitKind::Kanchan,
+    WaitKind::Penchan,
+    WaitKind::Tanki,
+    WaitKind::KokushiSingle,
+    WaitKind::KokushiThirteen,
 ];
 
 /// Returns all wait interpretations per tile type. Each non-empty entry is deduplicated and sorted
@@ -489,7 +573,10 @@ pub fn waits(counts: &TileCounts) -> [Option<WaitInfo>; 34] {
     for tile in search.standard | search.special {
         let mut bits = 0u8;
         visit_with_pair_block(
-            counts, tile, search.pair_blocks[tile.index() / 9], search.special.contains(tile),
+            counts,
+            tile,
+            search.pair_blocks[tile.index() / 9],
+            search.special.contains(tile),
             &mut |candidate| {
                 bits |= 1u8 << candidate.wait as u8;
                 false
@@ -497,7 +584,11 @@ pub fn waits(counts: &TileCounts) -> [Option<WaitInfo>; 34] {
         );
         if bits != 0 {
             let mut kinds = Vec::with_capacity(bits.count_ones() as usize);
-            kinds.extend(WAIT_KINDS.into_iter().filter(|&k| bits & (1u8 << k as u8) != 0));
+            kinds.extend(
+                WAIT_KINDS
+                    .into_iter()
+                    .filter(|&k| bits & (1u8 << k as u8) != 0),
+            );
             result[tile.index()] = Some(WaitInfo { kinds });
         }
     }
@@ -506,187 +597,191 @@ pub fn waits(counts: &TileCounts) -> [Option<WaitInfo>; 34] {
 
 #[cfg(test)]
 pub(super) mod reference {
-use super::{
-    sequence, AgariCandidate, AgariShape, AgariTilePlacement, ClosedGroup, TileCounts, TileType,
-    WaitInfo,
-};
+    use super::{
+        sequence, AgariCandidate, AgariShape, AgariTilePlacement, ClosedGroup, TileCounts,
+        TileType, WaitInfo,
+    };
 
-fn take_tiles<const N: usize>(mut counts: TileCounts, tiles: [TileType; N]) -> Option<TileCounts> {
-    for tile in tiles {
-        counts.remove(tile)?;
-    }
-    Some(counts)
-}
-
-/// Enumerates all winning-hand candidates for a concealed hand (before adding `winning_tile`).
-///
-/// Requires `3n + 1` tiles (`n` in `0..=4`). Returns an empty vector if the count is invalid
-/// or if winning would require a fifth copy of `winning_tile`.
-pub fn decompose_hand(counts: &TileCounts, winning_tile: TileType) -> Vec<AgariCandidate> {
-    if !counts.is_before_draw() || counts.get(winning_tile) == 4 {
-        return Vec::new();
+    fn take_tiles<const N: usize>(
+        mut counts: TileCounts,
+        tiles: [TileType; N],
+    ) -> Option<TileCounts> {
+        for tile in tiles {
+            counts.remove(tile)?;
+        }
+        Some(counts)
     }
 
-    let mut candidates = Vec::new();
-    let mut groups = Vec::with_capacity(4);
+    /// Enumerates all winning-hand candidates for a concealed hand (before adding `winning_tile`).
+    ///
+    /// Requires `3n + 1` tiles (`n` in `0..=4`). Returns an empty vector if the count is invalid
+    /// or if winning would require a fifth copy of `winning_tile`.
+    pub fn decompose_hand(counts: &TileCounts, winning_tile: TileType) -> Vec<AgariCandidate> {
+        if !counts.is_before_draw() || counts.get(winning_tile) == 4 {
+            return Vec::new();
+        }
 
-    // 先确定和牌张的用途，只从原手牌扣去该组的其余实体对应的牌种。
-    if let Some(rest) = take_tiles(*counts, [winning_tile]) {
-        split_standard(rest, Some(winning_tile), None, &mut groups, &mut candidates);
-    }
+        let mut candidates = Vec::new();
+        let mut groups = Vec::with_capacity(4);
 
-    if let Some(rest) = take_tiles(*counts, [winning_tile; 2]) {
-        split_standard(
-            rest,
-            None,
-            Some(ClosedGroup::Triplet(winning_tile)),
-            &mut groups,
-            &mut candidates,
-        );
-    }
+        // 先确定和牌张的用途，只从原手牌扣去该组的其余实体对应的牌种。
+        if let Some(rest) = take_tiles(*counts, [winning_tile]) {
+            split_standard(rest, Some(winning_tile), None, &mut groups, &mut candidates);
+        }
 
-    for offset in [-2, -1, 0] {
-        let Some(start) = winning_tile.neighbor(offset) else {
-            continue;
-        };
-        let Some(tiles) = sequence(start) else {
-            continue;
-        };
-        let mut rest = *counts;
-        let available = tiles
-            .into_iter()
-            .filter(|&tile| tile != winning_tile)
-            .all(|tile| rest.remove(tile).is_some());
-        if available {
+        if let Some(rest) = take_tiles(*counts, [winning_tile; 2]) {
             split_standard(
                 rest,
                 None,
-                Some(ClosedGroup::Sequence(start)),
+                Some(ClosedGroup::Triplet(winning_tile)),
                 &mut groups,
                 &mut candidates,
             );
         }
-    }
 
-    if counts.total() == 13 {
-        add_special_shapes(counts, winning_tile, &mut candidates);
-    }
-
-    candidates.sort_unstable();
-    candidates.dedup();
-    candidates
-}
-
-/// `winning_group` is already removed from the hand and inserted in canonical order at the leaf.
-fn split_standard(
-    counts: TileCounts,
-    pair: Option<TileType>,
-    winning_group: Option<ClosedGroup>,
-    groups: &mut Vec<ClosedGroup>,
-    candidates: &mut Vec<AgariCandidate>,
-) {
-    let Some(first) = TileType::all().find(|&tile| counts.get(tile) != 0) else {
-        if let Some(pair) = pair {
-            let mut sorted = groups.clone();
-            sorted.sort_unstable();
-
-            let placement = match winning_group {
-                Some(group) => {
-                    // 相同面子只取第一个规范位置，不会丢失不同面子的落点。
-                    let index = sorted.partition_point(|&other| other < group);
-                    sorted.insert(index, group);
-                    AgariTilePlacement::Group(index)
-                }
-                None => AgariTilePlacement::Pair,
+        for offset in [-2, -1, 0] {
+            let Some(start) = winning_tile.neighbor(offset) else {
+                continue;
             };
+            let Some(tiles) = sequence(start) else {
+                continue;
+            };
+            let mut rest = *counts;
+            let available = tiles
+                .into_iter()
+                .filter(|&tile| tile != winning_tile)
+                .all(|tile| rest.remove(tile).is_some());
+            if available {
+                split_standard(
+                    rest,
+                    None,
+                    Some(ClosedGroup::Sequence(start)),
+                    &mut groups,
+                    &mut candidates,
+                );
+            }
+        }
+
+        if counts.total() == 13 {
+            add_special_shapes(counts, winning_tile, &mut candidates);
+        }
+
+        candidates.sort_unstable();
+        candidates.dedup();
+        candidates
+    }
+
+    /// `winning_group` is already removed from the hand and inserted in canonical order at the leaf.
+    fn split_standard(
+        counts: TileCounts,
+        pair: Option<TileType>,
+        winning_group: Option<ClosedGroup>,
+        groups: &mut Vec<ClosedGroup>,
+        candidates: &mut Vec<AgariCandidate>,
+    ) {
+        let Some(first) = TileType::all().find(|&tile| counts.get(tile) != 0) else {
+            if let Some(pair) = pair {
+                let mut sorted = groups.clone();
+                sorted.sort_unstable();
+
+                let placement = match winning_group {
+                    Some(group) => {
+                        // 相同面子只取第一个规范位置，不会丢失不同面子的落点。
+                        let index = sorted.partition_point(|&other| other < group);
+                        sorted.insert(index, group);
+                        AgariTilePlacement::Group(index)
+                    }
+                    None => AgariTilePlacement::Pair,
+                };
+                candidates.push(AgariCandidate {
+                    shape: AgariShape::Standard {
+                        pair,
+                        groups: sorted,
+                    },
+                    placement,
+                });
+            }
+            return;
+        };
+
+        if pair.is_none() {
+            if let Some(rest) = take_tiles(counts, [first; 2]) {
+                split_standard(rest, Some(first), winning_group, groups, candidates);
+            }
+        }
+
+        if let Some(rest) = take_tiles(counts, [first; 3]) {
+            groups.push(ClosedGroup::Triplet(first));
+            split_standard(rest, pair, winning_group, groups, candidates);
+            groups.pop();
+        }
+
+        if let Some(rest) = sequence(first).and_then(|tiles| take_tiles(counts, tiles)) {
+            groups.push(ClosedGroup::Sequence(first));
+            split_standard(rest, pair, winning_group, groups, candidates);
+            groups.pop();
+        }
+    }
+
+    fn add_special_shapes(
+        counts: &TileCounts,
+        winning_tile: TileType,
+        candidates: &mut Vec<AgariCandidate>,
+    ) {
+        let complete_count = |tile| counts.get(tile) + u8::from(tile == winning_tile);
+
+        let pairs: Vec<_> = TileType::all()
+            .filter(|&tile| complete_count(tile) == 2)
+            .collect();
+        if let Ok(pairs) = <[TileType; 7]>::try_from(pairs) {
             candidates.push(AgariCandidate {
-                shape: AgariShape::Standard {
-                    pair,
-                    groups: sorted,
-                },
-                placement,
+                shape: AgariShape::Chiitoitsu { pairs },
+                placement: AgariTilePlacement::Pair,
             });
         }
-        return;
-    };
 
-    if pair.is_none() {
-        if let Some(rest) = take_tiles(counts, [first; 2]) {
-            split_standard(rest, Some(first), winning_group, groups, candidates);
+        let mut kokushi_pair = None;
+        for tile in TileType::all().filter(|tile| tile.is_terminal_or_honor()) {
+            match complete_count(tile) {
+                1 => {}
+                2 => kokushi_pair = Some(tile),
+                _ => return,
+            }
+        }
+        // 完整手牌为十四张。十三种幺九都出现且有对子时，恰有一个对子。
+        if let Some(pair) = kokushi_pair {
+            candidates.push(AgariCandidate {
+                shape: AgariShape::Kokushi { pair },
+                placement: if winning_tile == pair {
+                    AgariTilePlacement::Pair
+                } else {
+                    AgariTilePlacement::KokushiMissingTile
+                },
+            });
         }
     }
 
-    if let Some(rest) = take_tiles(counts, [first; 3]) {
-        groups.push(ClosedGroup::Triplet(first));
-        split_standard(rest, pair, winning_group, groups, candidates);
-        groups.pop();
-    }
-
-    if let Some(rest) = sequence(first).and_then(|tiles| take_tiles(counts, tiles)) {
-        groups.push(ClosedGroup::Sequence(first));
-        split_standard(rest, pair, winning_group, groups, candidates);
-        groups.pop();
-    }
-}
-
-fn add_special_shapes(
-    counts: &TileCounts,
-    winning_tile: TileType,
-    candidates: &mut Vec<AgariCandidate>,
-) {
-    let complete_count = |tile| counts.get(tile) + u8::from(tile == winning_tile);
-
-    let pairs: Vec<_> = TileType::all().filter(|&tile| complete_count(tile) == 2).collect();
-    if let Ok(pairs) = <[TileType; 7]>::try_from(pairs) {
-        candidates.push(AgariCandidate {
-            shape: AgariShape::Chiitoitsu { pairs },
-            placement: AgariTilePlacement::Pair,
-        });
-    }
-
-    let mut kokushi_pair = None;
-    for tile in TileType::all().filter(|tile| tile.is_terminal_or_honor()) {
-        match complete_count(tile) {
-            1 => {}
-            2 => kokushi_pair = Some(tile),
-            _ => return,
+    /// Returns all wait interpretations per tile type. Each non-empty entry is deduplicated and sorted
+    /// by [`WaitKind`].
+    pub fn waits(counts: &TileCounts) -> [Option<WaitInfo>; 34] {
+        let mut result = std::array::from_fn(|_| None);
+        if !counts.is_before_draw() {
+            return result;
         }
-    }
-    // 完整手牌为十四张。十三种幺九都出现且有对子时，恰有一个对子。
-    if let Some(pair) = kokushi_pair {
-        candidates.push(AgariCandidate {
-            shape: AgariShape::Kokushi { pair },
-            placement: if winning_tile == pair {
-                AgariTilePlacement::Pair
-            } else {
-                AgariTilePlacement::KokushiMissingTile
-            },
-        });
-    }
-}
 
-/// Returns all wait interpretations per tile type. Each non-empty entry is deduplicated and sorted
-/// by [`WaitKind`].
-pub fn waits(counts: &TileCounts) -> [Option<WaitInfo>; 34] {
-    let mut result = std::array::from_fn(|_| None);
-    if !counts.is_before_draw() {
-        return result;
-    }
-
-    for tile in TileType::all() {
-        let mut kinds: Vec<_> = decompose_hand(counts, tile)
-            .iter()
-            .filter_map(|candidate| candidate.wait_kind(tile))
-            .collect();
-        if !kinds.is_empty() {
-            kinds.sort_unstable();
-            kinds.dedup();
-            result[tile.index()] = Some(WaitInfo { kinds });
+        for tile in TileType::all() {
+            let mut kinds: Vec<_> = decompose_hand(counts, tile)
+                .iter()
+                .filter_map(|candidate| candidate.wait_kind(tile))
+                .collect();
+            if !kinds.is_empty() {
+                kinds.sort_unstable();
+                kinds.dedup();
+                result[tile.index()] = Some(WaitInfo { kinds });
+            }
         }
+        result
     }
-    result
-}
-
 }
 
 #[cfg(test)]
@@ -733,7 +828,10 @@ mod tests {
             kinds("123456789m4456p", TileType::PIN_4),
             [WaitKind::Ryanmen, WaitKind::Tanki]
         );
-        assert_eq!(kinds("123456789m4456p", TileType::PIN_7), [WaitKind::Ryanmen]);
+        assert_eq!(
+            kinds("123456789m4456p", TileType::PIN_7),
+            [WaitKind::Ryanmen]
+        );
 
         assert_eq!(
             kinds("333444m4456p", TileType::PIN_4),
@@ -807,7 +905,10 @@ mod tests {
         assert_eq!(last.placement, AgariTilePlacement::Pair);
         assert_eq!(last.wait_kind(TileType::MAN_7), Some(WaitKind::Tanki));
 
-        for (notation, win) in [("1111223344556m", TileType::MAN_6), ("11223m55p", TileType::MAN_3)] {
+        for (notation, win) in [
+            ("1111223344556m", TileType::MAN_6),
+            ("11223m55p", TileType::MAN_3),
+        ] {
             assert!(decompose_hand(&hand(notation), win)
                 .iter()
                 .all(|candidate| !matches!(candidate.shape, AgariShape::Chiitoitsu { .. })));
@@ -839,11 +940,16 @@ mod tests {
         let single = hand("119m19p19s123456z");
         let waits = waits(&single);
         assert_eq!(waits.iter().flatten().count(), 1);
-        assert_eq!(waits[TileType::CHUN.index()].as_ref().expect("chun").kinds, [WaitKind::KokushiSingle]);
+        assert_eq!(
+            waits[TileType::CHUN.index()].as_ref().expect("chun").kinds,
+            [WaitKind::KokushiSingle]
+        );
         assert_eq!(
             decompose_hand(&single, TileType::CHUN),
             [AgariCandidate {
-                shape: AgariShape::Kokushi { pair: TileType::MAN_1 },
+                shape: AgariShape::Kokushi {
+                    pair: TileType::MAN_1
+                },
                 placement: AgariTilePlacement::KokushiMissingTile,
             }]
         );
@@ -888,7 +994,10 @@ mod tests {
             (WaitKind::KokushiSingle, "kokushi_single"),
             (WaitKind::KokushiThirteen, "kokushi_thirteen"),
         ] {
-            assert_eq!(serde_json::to_value(kind).expect("serialize wait"), serde_json::json!(tag));
+            assert_eq!(
+                serde_json::to_value(kind).expect("serialize wait"),
+                serde_json::json!(tag)
+            );
         }
         let candidates = decompose_hand(&hand("123456789m4456p"), TileType::PIN_4);
         let json = serde_json::to_string(&candidates).expect("serialize candidates");

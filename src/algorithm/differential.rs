@@ -20,15 +20,25 @@ fn check_shapes(counts: &TileCounts) {
     let expected_waits = shape_ref::waits(counts);
     assert_eq!(waits(counts), expected_waits, "{counts:?}");
     let expected_bits = std::array::from_fn(|i| expected_waits[i].is_some());
-    assert_eq!(wait_mask(counts).to_bool_array(), expected_bits, "{counts:?}");
+    assert_eq!(
+        wait_mask(counts).to_bool_array(),
+        expected_bits,
+        "{counts:?}"
+    );
 
     for tile in TileType::all() {
         let expected = shape_ref::decompose_hand(counts, tile);
-        assert_eq!(decompose_hand(counts, tile), expected, "{counts:?} + {tile}");
+        assert_eq!(
+            decompose_hand(counts, tile),
+            expected,
+            "{counts:?} + {tile}"
+        );
         assert_eq!(is_complete_with(counts, tile), !expected.is_empty());
         assert_eq!(
             is_kokushi_with(counts, tile),
-            expected.iter().any(|c| matches!(c.shape, AgariShape::Kokushi { .. }))
+            expected
+                .iter()
+                .any(|c| matches!(c.shape, AgariShape::Kokushi { .. }))
         );
 
         // Public sort/dedup must not hide duplicate visits in the internal
@@ -44,7 +54,10 @@ fn check_shapes(counts: &TileCounts) {
             first += 1;
             true
         });
-        assert_eq!((stopped, first), (!expected.is_empty(), usize::from(!expected.is_empty())));
+        assert_eq!(
+            (stopped, first),
+            (!expected.is_empty(), usize::from(!expected.is_empty()))
+        );
     }
 }
 
@@ -81,7 +94,10 @@ fn check_discard(counts: &TileCounts, tile_set: TileSet) {
     assert!(improvements_mask(counts, tile_set).is_empty());
     check_shapes(counts);
 
-    let expected_kinds: Vec<_> = tile_set.tile_types().filter(|&t| counts.get(t) != 0).collect();
+    let expected_kinds: Vec<_> = tile_set
+        .tile_types()
+        .filter(|&t| counts.get(t) != 0)
+        .collect();
     let mut seen = Vec::new();
     for (kind, child) in a.discards() {
         seen.push(kind);
@@ -93,7 +109,10 @@ fn check_discard(counts: &TileCounts, tile_set: TileSet) {
         assert_eq!(child.shanten(), distance_ref::shanten(&after, tile_set));
         let expected = distance_ref::ukeire(&after, tile_set);
         assert_eq!(child.ukeire_mask().to_bool_array(), expected);
-        assert_eq!(child.theoretical_ukeire_count(), theoretical(&after, &expected));
+        assert_eq!(
+            child.theoretical_ukeire_count(),
+            theoretical(&after, &expected)
+        );
         assert_eq!(direct.wait_mask(), child.wait_mask());
         let expected_waits = shape_ref::waits(&after);
         assert_eq!(
@@ -118,28 +137,58 @@ fn check_discard(counts: &TileCounts, tile_set: TileSet) {
 #[test]
 fn boundary_special_ambiguous_and_improvement_cases() {
     for notation in [
-        "1m", "7z", "1111m", "1111z", "1113m", "333m5p", "135m1z",
-        "111123m1z", "23456m55p", "333444m4456p", "123456789m4456p",
-        "1122334455667m", "1112345678999m", "1112234567999m",
-        "1122m3344p5566s1z", "1111m22p33s44556z",
-        "119m19p19s123456z", "19m19p19s1234567z",
+        "1m",
+        "7z",
+        "1111m",
+        "1111z",
+        "1113m",
+        "333m5p",
+        "135m1z",
+        "111123m1z",
+        "23456m55p",
+        "333444m4456p",
+        "123456789m4456p",
+        "1122334455667m",
+        "1112345678999m",
+        "1112234567999m",
+        "1122m3344p5566s1z",
+        "1111m22p33s44556z",
+        "119m19p19s123456z",
+        "19m19p19s1234567z",
     ] {
         check_draw(&hand(notation), TileSet::FourPlayer);
     }
     for notation in [
-        "1m", "9m", "7z", "1111m", "11119999m111p55s", "1199m1122p3344s1z",
-        "111999m23456p55s", "1112345678999p", "119m19p19s123456z", "19m19p19s1234567z",
+        "1m",
+        "9m",
+        "7z",
+        "1111m",
+        "11119999m111p55s",
+        "1199m1122p3344s1z",
+        "111999m23456p55s",
+        "1112345678999p",
+        "119m19p19s123456z",
+        "19m19p19s1234567z",
     ] {
         check_draw(&hand(notation), TileSet::ThreePlayer);
     }
     for notation in [
-        "11m", "12z", "1111m1p", "111123m11z", "11223344556677m",
-        "119m19p19s1234567z", "1122m3344p5566s11z",
+        "11m",
+        "12z",
+        "1111m1p",
+        "111123m11z",
+        "11223344556677m",
+        "119m19p19s1234567z",
+        "1122m3344p5566s11z",
     ] {
         check_discard(&hand(notation), TileSet::FourPlayer);
     }
     for notation in [
-        "11m", "19m", "11119999m111p555s", "119m19p19s1234567z", "1199m2233p4455s11z",
+        "11m",
+        "19m",
+        "11119999m111p555s",
+        "119m19p19s1234567z",
+        "1199m2233p4455s11z",
     ] {
         check_discard(&hand(notation), TileSet::ThreePlayer);
     }
@@ -216,16 +265,43 @@ fn canonical_agari_choices_and_scalar_projections() {
         ura_indicators: vec![],
     };
     for (before, win, calls, pair, placement) in [
-        ("123456789m4456p", "4p", &[][..], TileType::PIN_4, AgariTilePlacement::Group(3)),
-        ("1122334455667m", "7m", &[][..], TileType::MAN_1, AgariTilePlacement::Group(2)),
-        ("23456m55p", "4m", &["p555z", "p666z"][..], TileType::PIN_5, AgariTilePlacement::Group(0)),
-        ("333444m4456p", "4p", &["p222m"][..], TileType::PIN_4, AgariTilePlacement::Pair),
+        (
+            "123456789m4456p",
+            "4p",
+            &[][..],
+            TileType::PIN_4,
+            AgariTilePlacement::Group(3),
+        ),
+        (
+            "1122334455667m",
+            "7m",
+            &[][..],
+            TileType::MAN_1,
+            AgariTilePlacement::Group(2),
+        ),
+        (
+            "23456m55p",
+            "4m",
+            &["p555z", "p666z"][..],
+            TileType::PIN_5,
+            AgariTilePlacement::Group(0),
+        ),
+        (
+            "333444m4456p",
+            "4p",
+            &["p222m"][..],
+            TileType::PIN_4,
+            AgariTilePlacement::Pair,
+        ),
     ] {
         let (hand, melds, tile) = fixture(before, win, calls);
         let info = agari_info(&hand, &melds, tile, &ctx, &rules).unwrap();
         assert!(matches!(info.candidate.shape, AgariShape::Standard { pair: p, .. } if p == pair));
         assert_eq!(info.candidate.placement, placement, "{before}");
-        assert_eq!(agari_base_points(&hand, &melds, tile, &ctx, &rules), Ok(info.base_points()));
+        assert_eq!(
+            agari_base_points(&hand, &melds, tile, &ctx, &rules),
+            Ok(info.base_points())
+        );
         assert_eq!(can_agari(&hand, &melds, tile, &ctx, &rules), Ok(true));
     }
 }
@@ -249,21 +325,43 @@ fn overlapping_input_method_and_shape_errors_follow_the_detailed_api() {
         ura_indicators: vec![],
     };
     let check = |ctx: &AgariContext, rules: &crate::rules::AgariRules, error: AgariError| {
-        assert_eq!(agari_info(&hand, &melds, win, ctx, rules), Err(error.clone()));
-        assert_eq!(agari_base_points(&hand, &melds, win, ctx, rules), Err(error.clone()));
+        assert_eq!(
+            agari_info(&hand, &melds, win, ctx, rules),
+            Err(error.clone())
+        );
+        assert_eq!(
+            agari_base_points(&hand, &melds, win, ctx, rules),
+            Err(error.clone())
+        );
         let expected = match error {
             AgariError::InvalidInput(e) => Err(e),
             _ => Ok(false),
         };
         assert_eq!(can_agari(&hand, &melds, win, ctx, rules), expected);
     };
-    check(&ctx, &rules, AgariError::InvalidInput(AgariInputError::RoundWind(TileType::HAKU)));
+    check(
+        &ctx,
+        &rules,
+        AgariError::InvalidInput(AgariInputError::RoundWind(TileType::HAKU)),
+    );
     ctx.round_wind = TileType::EAST;
-    check(&ctx, &rules, AgariError::InvalidInput(AgariInputError::TooManyIndicators { omote: 6, ura: 0 }));
+    check(
+        &ctx,
+        &rules,
+        AgariError::InvalidInput(AgariInputError::TooManyIndicators { omote: 6, ura: 0 }),
+    );
     ctx.dora_indicators.truncate(1);
-    check(&ctx, &rules, AgariError::ForbiddenMethod(AgariMethod::RobAnkan));
+    check(
+        &ctx,
+        &rules,
+        AgariError::ForbiddenMethod(AgariMethod::RobAnkan),
+    );
     rules.kokushi_rob_ankan = true;
-    check(&ctx, &rules, AgariError::InvalidInput(AgariInputError::DuplicateTile(win)));
+    check(
+        &ctx,
+        &rules,
+        AgariError::InvalidInput(AgariInputError::DuplicateTile(win)),
+    );
     ctx.dora_indicators.clear();
     check(&ctx, &rules, AgariError::NotComplete);
 }
@@ -295,7 +393,10 @@ fn ron_shape_fact_survives_furiten_no_yaku_and_physical_input_errors() {
     assert_eq!(facts(&ctx, true), (true, false));
     ctx.ura_indicators.push(win);
     assert_eq!(facts(&ctx, false), (true, false));
-    assert_eq!(can_agari(&hand, &melds, win, &ctx, &rules), Err(AgariInputError::DuplicateTile(win)));
+    assert_eq!(
+        can_agari(&hand, &melds, win, &ctx, &rules),
+        Err(AgariInputError::DuplicateTile(win))
+    );
 }
 
 struct FourAnswer {
@@ -347,15 +448,26 @@ fn check_all_four_multisets(tile_set: TileSet, expected_count: usize) {
                 next.shanten == expected.shanten && next.copies > expected.copies
             });
         }
-        assert_eq!(improvements(&counts, tile_set), imp, "{tile_set:?} {counts:?}");
+        assert_eq!(
+            improvements(&counts, tile_set),
+            imp,
+            "{tile_set:?} {counts:?}"
+        );
 
         let detailed = waits(&counts);
         let mask = wait_mask(&counts);
         assert_eq!(analysis.wait_mask(), mask);
         for kind in tile_set.tile_types() {
             let candidates = shape_ref::decompose_hand(&counts, kind);
-            assert_eq!(decompose_hand(&counts, kind), candidates, "{counts:?} + {kind}");
-            let mut kinds: Vec<_> = candidates.iter().map(|c| c.wait_kind(kind).unwrap()).collect();
+            assert_eq!(
+                decompose_hand(&counts, kind),
+                candidates,
+                "{counts:?} + {kind}"
+            );
+            let mut kinds: Vec<_> = candidates
+                .iter()
+                .map(|c| c.wait_kind(kind).unwrap())
+                .collect();
             kinds.sort_unstable();
             kinds.dedup();
             assert_eq!(mask.contains(kind), !kinds.is_empty());

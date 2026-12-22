@@ -154,7 +154,8 @@ mod tests {
         assert!(hand.is_empty());
         assert_eq!(hand.counts(), [0; 34]);
         for copy in (0..4).rev() {
-            hand.insert(tile(TileType::CHUN, copy)).expect("distinct tile");
+            hand.insert(tile(TileType::CHUN, copy))
+                .expect("distinct tile");
         }
         assert_eq!(hand.counts()[TileType::CHUN.index()], 4);
         assert_eq!(hand.len(), 4);
@@ -168,7 +169,10 @@ mod tests {
         assert!(serde_json::from_str::<Hand>("[1,1]").is_err());
         assert!(serde_json::from_str::<Hand>("[136]").is_err());
         let hand: Hand = serde_json::from_str("[0,1,135]").expect("canonical hand");
-        assert_eq!(serde_json::to_string(&hand).expect("serialize hand"), "[0,1,135]");
+        assert_eq!(
+            serde_json::to_string(&hand).expect("serialize hand"),
+            "[0,1,135]"
+        );
     }
 
     #[test]
@@ -184,11 +188,21 @@ mod tests {
             .filter(|t| t.tile_type() == TileType::PIN_5)
             .collect();
         assert_eq!(pin5s.len(), 3);
-        assert_eq!(pin5s.iter().filter(|&&t| AkaDora::STANDARD_FOUR_PLAYER.is_aka(t)).count(), 1);
+        assert_eq!(
+            pin5s
+                .iter()
+                .filter(|&&t| AkaDora::STANDARD_FOUR_PLAYER.is_aka(t))
+                .count(),
+            1
+        );
 
         let two_reds: Hand = "00p".parse().expect("two red fives");
         assert_eq!(
-            two_reds.tiles().iter().filter(|&&t| AkaDora::THREE_PLAYER_FOUR_RED.is_aka(t)).count(),
+            two_reds
+                .tiles()
+                .iter()
+                .filter(|&&t| AkaDora::THREE_PLAYER_FOUR_RED.is_aka(t))
+                .count(),
             2
         );
 

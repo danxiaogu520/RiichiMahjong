@@ -61,7 +61,10 @@ fn best_call(window: &ResponseWindow, source: Seat, mode: GameMode) -> Option<(S
 
 pub fn can_close_early(window: &ResponseWindow, source_seat: Seat, config: &GameConfig) -> bool {
     let mode = config.mode;
-    if !mode.contains_seat(source_seat) || window.slots.mode() != mode || window.facts.mode() != mode {
+    if !mode.contains_seat(source_seat)
+        || window.slots.mode() != mode
+        || window.facts.mode() != mode
+    {
         return false;
     }
     let order = mode.opponents_in_order(source_seat);
@@ -100,13 +103,17 @@ pub fn can_close_early(window: &ResponseWindow, source_seat: Seat, config: &Game
 
     let best = best_call(window, source_seat, mode);
     for &seat in order.as_slice() {
-        let ResponseSlot::Pending { options } = &window.slots[seat] else { continue };
+        let ResponseSlot::Pending { options } = &window.slots[seat] else {
+            continue;
+        };
         for option in options {
             let rank = call_priority(option);
             if rank == 0 {
                 continue;
             }
-            let Some((current_seat, current)) = best else { return false };
+            let Some((current_seat, current)) = best else {
+                return false;
+            };
             let current_rank = call_priority(current);
             if rank > current_rank
                 || (rank == current_rank
@@ -139,7 +146,9 @@ pub fn resolve_window(
 
     if config.play.abortive_draw.triple_ron {
         if let [a, b, c] = winners.as_slice() {
-            return Some(WindowResolution::TripleRon { claimants: [*a, *b, *c] });
+            return Some(WindowResolution::TripleRon {
+                claimants: [*a, *b, *c],
+            });
         }
     }
     if !winners.is_empty() {
@@ -149,7 +158,10 @@ pub fn resolve_window(
         return Some(WindowResolution::Ron { winners });
     }
     Some(match best_call(window, source_seat, mode) {
-        Some((seat, response)) => WindowResolution::Call { seat, response: response.to_owned() },
+        Some((seat, response)) => WindowResolution::Call {
+            seat,
+            response: response.to_owned(),
+        },
         None => WindowResolution::None,
     })
 }
@@ -171,15 +183,21 @@ mod tests {
     }
 
     fn pending(response: Response) -> ResponseSlot {
-        ResponseSlot::Pending { options: vec![Response::Pass, response] }
+        ResponseSlot::Pending {
+            options: vec![Response::Pass, response],
+        }
     }
 
     fn pon() -> Response {
-        Response::Pon { tiles: [tile(TileType::PIN_4, 0), tile(TileType::PIN_4, 1)] }
+        Response::Pon {
+            tiles: [tile(TileType::PIN_4, 0), tile(TileType::PIN_4, 1)],
+        }
     }
 
     fn chi() -> Response {
-        Response::Chi { tiles: [tile(TileType::PIN_2, 0), tile(TileType::PIN_3, 0)] }
+        Response::Chi {
+            tiles: [tile(TileType::PIN_2, 0), tile(TileType::PIN_3, 0)],
+        }
     }
 
     #[test]
@@ -187,12 +205,21 @@ mod tests {
         let mut w = window(GameMode::FourPlayer);
         w.slots[Seat::SOUTH] = pending(pon());
         let original = w.clone();
-        assert_eq!(lock_response(&mut w, Seat::WEST, Response::Pass), Err(RejectReason::IneligibleSeat));
-        assert_eq!(lock_response(&mut w, Seat::SOUTH, Response::Ron), Err(RejectReason::IllegalChoice));
+        assert_eq!(
+            lock_response(&mut w, Seat::WEST, Response::Pass),
+            Err(RejectReason::IneligibleSeat)
+        );
+        assert_eq!(
+            lock_response(&mut w, Seat::SOUTH, Response::Ron),
+            Err(RejectReason::IllegalChoice)
+        );
         assert_eq!(w, original);
         lock_response(&mut w, Seat::SOUTH, pon()).unwrap();
         let locked = w.clone();
-        assert_eq!(lock_response(&mut w, Seat::SOUTH, Response::Pass), Err(RejectReason::AlreadyLocked));
+        assert_eq!(
+            lock_response(&mut w, Seat::SOUTH, Response::Pass),
+            Err(RejectReason::AlreadyLocked)
+        );
         assert_eq!(w, locked);
 
         let mut w3 = window(GameMode::ThreePlayer);
@@ -206,9 +233,15 @@ mod tests {
     fn invalid_or_pending_windows_do_not_resolve() {
         let config = GameConfig::majsoul(GameMode::ThreePlayer, GameLength::Hanchan);
         let mut w = window(config.mode);
-        assert_eq!(resolve_window(&w, Seat::EAST, &config), Some(WindowResolution::None));
+        assert_eq!(
+            resolve_window(&w, Seat::EAST, &config),
+            Some(WindowResolution::None)
+        );
         assert_eq!(resolve_window(&w, Seat::NORTH, &config), None);
-        assert_eq!(resolve_window(&window(GameMode::FourPlayer), Seat::EAST, &config), None);
+        assert_eq!(
+            resolve_window(&window(GameMode::FourPlayer), Seat::EAST, &config),
+            None
+        );
         w.slots[Seat::SOUTH] = pending(Response::Ron);
         assert_eq!(resolve_window(&w, Seat::EAST, &config), None);
     }
@@ -221,12 +254,23 @@ mod tests {
         w.slots[Seat::SOUTH] = pending(chi());
         w.slots[Seat::WEST] = ResponseSlot::Locked(pon());
         assert!(can_close_early(&w, source, &config));
-        assert_eq!(resolve_window(&w, source, &config).unwrap(), WindowResolution::Call { seat: Seat::WEST, response: pon() });
+        assert_eq!(
+            resolve_window(&w, source, &config).unwrap(),
+            WindowResolution::Call {
+                seat: Seat::WEST,
+                response: pon()
+            }
+        );
         w.slots[Seat::NORTH] = pending(Response::Ron);
         assert!(!can_close_early(&w, source, &config));
         lock_response(&mut w, Seat::NORTH, Response::Ron).unwrap();
         assert!(can_close_early(&w, source, &config));
-        assert_eq!(resolve_window(&w, source, &config).unwrap(), WindowResolution::Ron { winners: vec![Seat::NORTH] });
+        assert_eq!(
+            resolve_window(&w, source, &config).unwrap(),
+            WindowResolution::Ron {
+                winners: vec![Seat::NORTH]
+            }
+        );
     }
 
     #[test]
@@ -243,24 +287,34 @@ mod tests {
         lock_response(&mut w, Seat::EAST, Response::Ron).unwrap();
         assert!(!can_close_early(&w, source, &config));
         lock_response(&mut w, Seat::SOUTH, Response::Ron).unwrap();
-        assert_eq!(resolve_window(&w, source, &config).unwrap(), WindowResolution::TripleRon {
-            claimants: [Seat::NORTH, Seat::EAST, Seat::SOUTH],
-        });
+        assert_eq!(
+            resolve_window(&w, source, &config).unwrap(),
+            WindowResolution::TripleRon {
+                claimants: [Seat::NORTH, Seat::EAST, Seat::SOUTH],
+            }
+        );
     }
 
     // 独立枚举待答座位的所有后续回答。全部结果相同才可提前关窗。
     fn completions(
-        w: &mut ResponseWindow, source: Seat, config: &GameConfig, results: &mut Vec<WindowResolution>,
+        w: &mut ResponseWindow,
+        source: Seat,
+        config: &GameConfig,
+        results: &mut Vec<WindowResolution>,
     ) {
-        let next = config.mode.opponents_in_order(source).into_iter().find(|&s| {
-            matches!(w.slots[s], ResponseSlot::Pending { .. })
-        });
+        let next = config
+            .mode
+            .opponents_in_order(source)
+            .into_iter()
+            .find(|&s| matches!(w.slots[s], ResponseSlot::Pending { .. }));
         let Some(seat) = next else {
             results.push(resolve_window(w, source, config).unwrap());
             return;
         };
         let saved = w.slots[seat].clone();
-        let ResponseSlot::Pending { options } = &saved else { unreachable!() };
+        let ResponseSlot::Pending { options } = &saved else {
+            unreachable!()
+        };
         for option in options {
             w.slots[seat] = ResponseSlot::Locked(option.to_owned());
             completions(w, source, config, results);
@@ -273,10 +327,17 @@ mod tests {
         let mut config = GameConfig::tenhou(GameMode::FourPlayer, GameLength::Hanchan);
         let source = Seat::NORTH;
         let slots = [
-            ResponseSlot::Ineligible, ResponseSlot::Locked(Response::Pass),
-            ResponseSlot::Locked(Response::Ron), pending(Response::Ron),
-            ResponseSlot::Locked(pon()), pending(pon()), ResponseSlot::Locked(chi()), pending(chi()),
-            ResponseSlot::Pending { options: vec![Response::Pass, Response::Ron, pon()] },
+            ResponseSlot::Ineligible,
+            ResponseSlot::Locked(Response::Pass),
+            ResponseSlot::Locked(Response::Ron),
+            pending(Response::Ron),
+            ResponseSlot::Locked(pon()),
+            pending(pon()),
+            ResponseSlot::Locked(chi()),
+            pending(chi()),
+            ResponseSlot::Pending {
+                options: vec![Response::Pass, Response::Ron, pon()],
+            },
         ];
         for claims in [RonClaims::HeadBump, RonClaims::Multiple] {
             config.play.ron = claims;
@@ -297,7 +358,10 @@ mod tests {
                             let unanimous = results.iter().all(|r| r == &results[0]);
                             assert_eq!(can_close_early(&w, source, &config), unanimous, "{w:?}");
                             if unanimous {
-                                assert_eq!(resolve_window(&w, source, &config).unwrap(), results[0]);
+                                assert_eq!(
+                                    resolve_window(&w, source, &config).unwrap(),
+                                    results[0]
+                                );
                             }
                         }
                     }
@@ -317,7 +381,11 @@ mod tests {
                     let mut results = Vec::new();
                     completions(&mut w, source3, &config3, &mut results);
                     let unanimous = results.iter().all(|r| r == &results[0]);
-                    assert_eq!(can_close_early(&w, source3, &config3), unanimous, "3p {w:?}");
+                    assert_eq!(
+                        can_close_early(&w, source3, &config3),
+                        unanimous,
+                        "3p {w:?}"
+                    );
                     if unanimous {
                         assert_eq!(resolve_window(&w, source3, &config3).unwrap(), results[0]);
                     }

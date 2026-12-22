@@ -22,7 +22,6 @@ pub use evaluation::{
     agari_base_points, agari_info, can_agari, AgariError, AgariInfo, AgariInputError,
 };
 pub(crate) use evaluation::{can_agari_view, ron_agari_view};
-pub(crate) use yaku::{meld_tiles, AgariContextView};
 pub use fu::{FixedFuReason, FuItem, FuReason, FuResult};
 pub use mask::{TileMask, TileMaskIter};
 pub use shanten::{
@@ -32,6 +31,7 @@ pub use shape::{
     decompose_hand, wait_mask, waits, AgariCandidate, AgariShape, AgariTilePlacement, ClosedGroup,
     WaitInfo, WaitKind,
 };
+pub(crate) use yaku::{meld_tiles, AgariContextView};
 
 #[cfg(test)]
 mod differential;

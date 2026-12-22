@@ -66,7 +66,7 @@ pub(crate) fn parse_tenhou_xml_tile(id: u8, red_fives: bool) -> Result<TileFace,
     } else {
         crate::rules::AkaDora::Disabled
     };
-    Ok(TileFace::physical(tile,aka))
+    Ok(TileFace::physical(tile, aka))
 }
 
 /// Converts a `tenhou.net/6` numeric tile code (`11..=19`, `21..=29`, `31..=39`, `41..=47`, `51..=53`) to a tile face.
