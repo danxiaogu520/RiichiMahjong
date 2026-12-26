@@ -512,9 +512,7 @@ impl RoundState {
     }
 
     pub fn seat_wind(&self, seat: Seat, mode: GameMode) -> Option<TileType> {
-        let dealer = self.dealer(mode)?;
-        mode.contains_seat(seat)
-            .then(|| seat.seat_wind_in(dealer, mode))
+        seat.try_seat_wind_in(self.dealer(mode)?, mode)
     }
 }
 
@@ -919,6 +917,7 @@ impl Error for RejectReason {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[must_use = "check the submission status and handle any game changes before advancing"]
 pub struct StepResult {
     pub status: SubmitStatus,
     pub changes: Vec<GameChange>,

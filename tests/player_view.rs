@@ -122,8 +122,8 @@ fn native_views_and_bots_use_only_offered_choices() {
 #[test]
 fn running_native_and_projected_records_share_the_live_view() {
     use riichi_mahjong::{
-        engine_log::{project_changes, EngineLog, LogEntry, MessageId},
         record::{Progress, Record},
+        trace::{project_changes, EngineLog, LogEntry, MessageId},
     };
     let config = GameConfig::tenhou(GameMode::FourPlayer, GameLength::Hanchan);
     let mut engine = Engine::new(config.clone()).unwrap();
@@ -475,8 +475,8 @@ fn majsoul_preserves_red_tiles_and_unknown_discard_origin() {
 #[cfg(feature = "record")]
 #[test]
 fn every_live_seat_can_replay_the_same_timeline() {
-    use riichi_mahjong::engine_log::{project_changes, EngineLog, LogEntry, MessageId};
     use riichi_mahjong::record::Record;
+    use riichi_mahjong::trace::{project_changes, EngineLog, LogEntry, MessageId};
     for mode in [GameMode::ThreePlayer, GameMode::FourPlayer] {
         let config = GameConfig::majsoul(mode, GameLength::Tonpuu);
         let mut engine = Engine::new(config.clone()).unwrap();

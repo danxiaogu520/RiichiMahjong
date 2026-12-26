@@ -26,7 +26,7 @@ store in the example survives a task restart within the same process only.
 
 ## Recovery and review
 
-Use the [engine log](src/engine_log/README.md) to resume a match. Check
+Use the [engine log](src/trace/README.md) to resume a match. Check
 `trailing_received` before accepting new work after an interruption.
 The [record](src/record/README.md) describes observed play and can have
 missing evidence. Inspect the audit verdict and legality gaps under the

@@ -38,15 +38,31 @@ impl Seat {
         }
     }
 
-    pub const fn next_in(self, mode: GameMode) -> Self {
-        debug_assert!(mode.contains_seat(self));
-        mode.seats()[(self.index() + 1) % mode.player_count()]
+    /// Next active seat, or `None` if this seat is inactive.
+    pub const fn try_next_in(self, mode: GameMode) -> Option<Self> {
+        if !mode.contains_seat(self) {
+            return None;
+        }
+        Some(mode.seats()[(self.index() + 1) % mode.player_count()])
     }
 
-    pub const fn prev_in(self, mode: GameMode) -> Self {
-        debug_assert!(mode.contains_seat(self));
+    /// Panics for an inactive seat. Use [`Self::try_next_in`] for external input.
+    pub const fn next_in(self, mode: GameMode) -> Self {
+        self.try_next_in(mode).expect("inactive seat")
+    }
+
+    /// Previous active seat, or `None` if this seat is inactive.
+    pub const fn try_prev_in(self, mode: GameMode) -> Option<Self> {
+        if !mode.contains_seat(self) {
+            return None;
+        }
         let n = mode.player_count();
-        mode.seats()[(self.index() + n - 1) % n]
+        Some(mode.seats()[(self.index() + n - 1) % n])
+    }
+
+    /// Panics for an inactive seat. Use [`Self::try_prev_in`] for external input.
+    pub const fn prev_in(self, mode: GameMode) -> Self {
+        self.try_prev_in(mode).expect("inactive seat")
     }
 
     /// Starting wind tile corresponding to this fixed seat.
@@ -54,17 +70,33 @@ impl Seat {
         self.0
     }
 
-    /// Number of turn-order steps from `from` to `self`.
-    pub const fn distance_from_in(self, from: Self, mode: GameMode) -> u8 {
-        debug_assert!(mode.contains_seat(self) && mode.contains_seat(from));
+    /// Turn-order steps from `from` to `self`, or `None` if either seat is inactive.
+    pub const fn try_distance_from_in(self, from: Self, mode: GameMode) -> Option<u8> {
+        if !mode.contains_seat(self) || !mode.contains_seat(from) {
+            return None;
+        }
         let n = mode.seat_count();
-        (self.0.ordinal() + n - from.0.ordinal()) % n
+        Some((self.0.ordinal() + n - from.0.ordinal()) % n)
     }
 
-    /// Seat wind in the current round. The dealer is East and the next seat is South;
-    /// three-player games only assign East, South, and West.
+    /// Panics if either seat is inactive. See [`Self::try_distance_from_in`].
+    pub const fn distance_from_in(self, from: Self, mode: GameMode) -> u8 {
+        self.try_distance_from_in(from, mode)
+            .expect("inactive seat")
+    }
+
+    /// Seat wind, or `None` if this seat or the dealer is inactive.
+    pub const fn try_seat_wind_in(self, dealer: Self, mode: GameMode) -> Option<TileType> {
+        match self.try_distance_from_in(dealer, mode) {
+            Some(distance) => Some(mode.seats()[distance as usize].0),
+            None => None,
+        }
+    }
+
+    /// The dealer is East and the next seat is South. Panics if either seat is
+    /// inactive. See [`Self::try_seat_wind_in`].
     pub const fn seat_wind_in(self, dealer: Self, mode: GameMode) -> TileType {
-        mode.seats()[self.distance_from_in(dealer, mode) as usize].0
+        self.try_seat_wind_in(dealer, mode).expect("inactive seat")
     }
 }
 

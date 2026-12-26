@@ -14,8 +14,9 @@ pub use fingerprint::LogFingerprint;
 pub use index::{ChangeLocation, RoundIndex, RoundIndexEntry};
 pub(crate) use projection::project_change;
 pub use projection::{
-    project_changes, project_state, PublicPlayer, SeatCursor, SeatDecision, SeatHistoryUpdate,
-    SeatKan, SeatObservation, SeatPhase, SeatRound, SeatRoundEnd, SeatStage, SeatVisibleChange,
+    project_changes, project_state, try_project_changes, PublicPlayer, SeatCursor, SeatDecision,
+    SeatHistoryUpdate, SeatKan, SeatObservation, SeatPhase, SeatRound, SeatRoundEnd, SeatStage,
+    SeatVisibleChange,
 };
 pub use types::{ArchivedLog, EngineLog, LogEntry, LogError, LogLine, LogMetadata, MessageId};
 pub use validate::ReplayOutcome;
@@ -89,6 +90,11 @@ mod test_support {
                 choice: Choice::Response(response),
             },
         )
+    }
+
+    pub(super) fn send_accepted(record: &mut EngineLog, engine: &mut Engine, message: GameMessage) {
+        let step = send(record, engine, message);
+        assert_eq!(step.status, crate::engine::SubmitStatus::Accepted);
     }
 
     fn hand_ids(notation: &str, used: &mut [bool; 136]) -> Vec<u8> {
@@ -187,7 +193,7 @@ mod test_support {
         let mut record = EngineLog::new(config.clone());
         let mut engine = Engine::new(config).unwrap();
         let window_id = id(&engine);
-        send(
+        send_accepted(
             &mut record,
             &mut engine,
             GameMessage::Wall {
@@ -196,7 +202,7 @@ mod test_support {
             },
         );
         let window_id = id(&engine);
-        send(
+        send_accepted(
             &mut record,
             &mut engine,
             GameMessage::Choose {
@@ -244,7 +250,7 @@ mod test_support {
             } else {
                 south.to_owned()
             };
-            answer(record, engine, seat, response.to_owned());
+            let _ = answer(record, engine, seat, response.to_owned());
             if noise {
                 let step = send(
                     record,
@@ -262,7 +268,7 @@ mod test_support {
             }
         }
         if matches!(engine.next(), NextStep::Choose { window_id, .. } if window_id == original) {
-            answer(record, engine, Seat::NORTH, Response::Pass);
+            let _ = answer(record, engine, Seat::NORTH, Response::Pass);
         }
     }
 
@@ -326,7 +332,7 @@ mod timeline_tests {
     #[test]
     fn timeline_uses_real_copies_and_keeps_submissions_private() {
         let (mut log, mut engine) = opened(rules());
-        answer(&mut log, &mut engine, Seat::SOUTH, Response::Pass);
+        let _ = answer(&mut log, &mut engine, Seat::SOUTH, Response::Pass);
         let record = log.to_record().unwrap();
         assert!(record
             .events

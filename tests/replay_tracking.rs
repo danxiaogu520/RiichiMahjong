@@ -525,10 +525,31 @@ fn audit_orders_legality_warnings_and_locates_a_broken_call() {
         panic!("expected a pon at event 3");
     };
     *target = Seat::WEST;
-    assert_eq!(broken.audit(None), Err(RecordError::InvalidRecord{detail:format!(
-        "round 0 event 3: inconsistent table state: open call target {:?} differs from last discarder {:?}",
-        Seat::WEST, Seat::EAST,
-    )}));
+    let error = broken.audit(None).unwrap_err();
+    let tracker = riichi_mahjong::engine::TrackerError::InconsistentState(format!(
+        "open call target {:?} differs from last discarder {:?}",
+        Seat::WEST,
+        Seat::EAST,
+    ));
+    assert_eq!(error.to_string(), format!("round 0 event 3: {tracker}"));
+    assert_eq!(
+        std::error::Error::source(&error).unwrap().downcast_ref(),
+        Some(&tracker)
+    );
+    assert_eq!(
+        error,
+        RecordError::AtEvent {
+            round_index: 0,
+            event_index: 3,
+            source: tracker
+        }
+    );
+    let failure = broken.audit_verified(None).unwrap_err();
+    assert!(failure.report().is_none());
+    assert_eq!(
+        failure,
+        riichi_mahjong::record::VerificationError::Audit(error)
+    );
 }
 
 #[test]

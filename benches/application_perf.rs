@@ -2,7 +2,7 @@
 use riichi_mahjong::{
     bot::{evaluate, EfficiencyBot, StrategyBot, StrategyConfig, TsumogiriBot},
     core::{GameMode, Seat, Wall},
-    engine::{Engine, EventTracker, GameMessage, NextStep},
+    engine::{Engine, EventTracker, GameMessage, NextStep, SubmitStatus},
     import,
     rules::{GameConfig, GameLength},
     runner::{MemoryLogStore, Runner},
@@ -122,7 +122,10 @@ fn matches_and_decisions() {
         window_id,
         wall: Wall::new(tiles).unwrap(),
     };
-    engine.submit(message.clone());
+    assert_eq!(
+        engine.submit(message.clone()).status,
+        SubmitStatus::Accepted
+    );
     measure("engine_view", 1, || engine.view_for(Seat::EAST).unwrap());
     let view = engine.view_for(Seat::EAST).unwrap();
     measure("bot_efficiency", 1, || {

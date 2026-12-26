@@ -4,10 +4,10 @@ use crate::core::Action;
 #[cfg(feature = "record")]
 use crate::engine::{Choice, ChoiceOptions, Engine, GameMessage, NextStep};
 #[cfg(feature = "record")]
-use crate::engine_log::project_changes;
-#[cfg(feature = "record")]
 use crate::record::{Event, TileFace};
 use crate::rules::GameLength;
+#[cfg(feature = "record")]
+use crate::trace::project_changes;
 
 #[cfg(feature = "record")]
 #[test]

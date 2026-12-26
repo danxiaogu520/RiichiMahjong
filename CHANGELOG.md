@@ -6,6 +6,20 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Added
 
+- Check queue capacities and storage attempts with `RunnerConfig::validate()`
+  before starting a Tokio runtime or opening a log.
+- Use `algorithm::try_shanten` to handle invalid hands as `None`. The original
+  `shanten` function still returns `i8::MAX` for invalid input.
+- Iterate over built-in rules using `FourPlayerPreset::all()`,
+  `ThreePlayerPreset::all()` or `RulePreset::all()` without naming an array length.
+- Use `import::parse_with_limits` with `ParseLimits` to bound original and
+  decompressed replay sizes independently. Existing entry points remain unlimited.
+- Use `Seat::try_next_in`, `try_prev_in`, `try_distance_from_in`,
+  `try_seat_wind_in` and `GameMode::try_opponents_in_order` for seats
+  supplied by callers. They return `None` if any seat is inactive.
+- Use `trace::try_project_changes(changes, observer, mode)?` to distinguish
+  an inactive observer from an empty batch, including between round starts.
+  State and history projection now also report `LogError::InvalidSeat`.
 - Compare standard, seven-pairs and thirteen-orphans shanten and effective draws with
   `shanten_breakdown` and `DrawAnalysis::ukeire_mask_for`.
 - Analyze unseen improvements and discard choices with `DrawAnalysis::remaining_improvements_mask`,
@@ -26,6 +40,25 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Changed
 
+- Ignored `StepResult` values now trigger a compiler warning. Inspect
+  `step.status` and `step.changes` or explicitly discard the result with `let _ =`.
+- `EventTracker::shanten` returns `None` for invalid hand sizes or excluded tiles.
+- **Breaking in 0.3.0**. Match `RecordError` and `VerificationError` with a
+  fallback arm. Record errors distinguish invalid seats, prefix bounds,
+  tracker failures and log conversion failures. For confirmed discrepancies
+  match `VerificationError::Invalid { error, audit }` instead of `Audit(error)`.
+  `Audit` now means replay failed before producing a report. See the
+  [migration example](src/record/README.md#handling-errors).
+- Seat rotation, distance, wind and opponent methods now panic on inactive
+  seats in release builds too. Use the checked methods above for input validation.
+- `DiscardReport`, `Improvement`, `BotStats` and `EvaluationError` are
+  non-exhaustive from their first release. Read fields or destructure with
+  `..` and include a wildcard when matching evaluation errors.
+- **Breaking in 0.3.0**. Replace `riichi_mahjong::engine_log` with
+  `riichi_mahjong::trace` in imports and qualified paths. For example, use
+  `use riichi_mahjong::trace::{decode_jsonl, EngineLog};`. The `record`
+  feature still enables this module. Log types, JSON and JSONL formats,
+  fingerprints and runner storage interfaces are unchanged.
 - Speed up `Record::view_at` and `view_for` by avoiding per-event rollback copies during one-shot playback.
 - `EfficiencyBot` now breaks shanten ties by unseen effective copies, then
   prefers keeping red fives. Its choices can change for the same input view.

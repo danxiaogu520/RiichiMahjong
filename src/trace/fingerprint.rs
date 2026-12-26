@@ -121,8 +121,8 @@ impl EngineLog {
 
 #[cfg(test)]
 mod tests {
-    use crate::engine_log::decode_json;
-    use crate::engine_log::test_support::*;
+    use crate::trace::decode_json;
+    use crate::trace::test_support::*;
 
     #[test]
     fn digest_ignores_transport_noise_but_keeps_choices_and_lock_order() {

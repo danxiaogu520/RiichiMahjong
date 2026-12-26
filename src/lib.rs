@@ -12,7 +12,7 @@
 //!
 //! | Feature | Default | Enables | Extra dependencies |
 //! |---|---|---|---|
-//! | `record` | Yes | `record` — game timelines, seat views and audits, plus `engine_log` for deterministic replay and recovery | `serde_json`, `sha2` |
+//! | `record` | Yes | `record` — game timelines, seat views and audits, plus `trace` for deterministic replay and recovery | `serde_json`, `sha2` |
 //! | `import` | No | `import` — Tenhou XML/JSON, Mahjong Soul Protobuf/JSON, Riichi City JSON, MJAI parsers | `record`, `flate2`, `prost`, `quick-xml` |
 //! | `runner` | No | `runner` — Tokio actor driver with durable engine log storage and seat streams | `record`, `tokio` (`rt`, `sync`) |
 //! | `full` | No | Enables all optional features above | All |
@@ -80,7 +80,8 @@
 //! // Supply a caller-shuffled 136-tile wall (or 108 tiles for 3-player mode).
 //! let NextStep::AwaitWall { window_id } = engine.next() else { unreachable!() };
 //! let wall = Wall::new(GameMode::FourPlayer.tile_set().tiles().collect::<Vec<Tile>>())?;
-//! let _step = engine.submit(GameMessage::Wall { window_id, wall });
+//! let opening = engine.submit(GameMessage::Wall { window_id, wall });
+//! assert_eq!(opening.status, riichi_mahjong::engine::SubmitStatus::Accepted);
 //!
 //! // Inspect East's legal actions and submit the first legal discard.
 //! if let NextStep::Choose { window_id, pending } = engine.next() {
@@ -109,9 +110,6 @@ pub mod algorithm;
 pub mod bot;
 pub mod core;
 pub mod engine;
-#[cfg(feature = "record")]
-#[cfg_attr(docsrs, doc(cfg(feature = "record")))]
-pub mod engine_log;
 #[cfg(feature = "import")]
 #[cfg_attr(docsrs, doc(cfg(feature = "import")))]
 pub mod import;
@@ -122,3 +120,6 @@ pub mod rules;
 #[cfg(feature = "runner")]
 #[cfg_attr(docsrs, doc(cfg(feature = "runner")))]
 pub mod runner;
+#[cfg(feature = "record")]
+#[cfg_attr(docsrs, doc(cfg(feature = "record")))]
+pub mod trace;

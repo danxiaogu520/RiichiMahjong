@@ -4,9 +4,9 @@ use riichi_mahjong::{
     bot::{RandomBot, TsumogiriBot},
     core::{GameMode, Seat, SeatMap, Wall},
     engine::{Engine, EventTracker, GameChange, GameMessage, NextStep, SubmitStatus},
-    engine_log::{decode_jsonl, encode_jsonl, project_changes, EngineLog, LogEntry, MessageId},
     record::Record,
     rules::{GameConfig, GameLength},
+    trace::{decode_jsonl, encode_jsonl, try_project_changes, EngineLog, LogEntry, MessageId},
 };
 
 #[test]
@@ -90,7 +90,7 @@ fn play(seed: u64, log: &mut EngineLog) {
         });
         assert!(!matches!(step.status, SubmitStatus::Rejected(_)));
         for &seat in mode.seats() {
-            for change in project_changes(&step.changes, seat) {
+            for change in try_project_changes(&step.changes, seat, mode).unwrap() {
                 clients[seat].apply_visible_change(&change).unwrap();
             }
             assert_eq!(clients[seat].points(), &engine.state().points);

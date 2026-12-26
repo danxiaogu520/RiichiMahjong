@@ -621,16 +621,16 @@ fn compare_winner(
     if reported.yaku.is_empty() {
         return;
     }
+    let Some(seat_wind) = seat.try_seat_wind_in(replay.dealer, replay.points.mode()) else {
+        audit
+            .differences
+            .push("inactive winner or dealer for seat wind".into());
+        return;
+    };
     let mut expected = Vec::new();
     for yaku in &reported.yaku {
         let (label, _) = name_and_han(&yaku.name);
-        for (prefix, wind) in [
-            (
-                "SeatWind",
-                seat.seat_wind_in(replay.dealer, replay.points.mode()),
-            ),
-            ("RoundWind", replay.round_wind),
-        ] {
+        for (prefix, wind) in [("SeatWind", seat_wind), ("RoundWind", replay.round_wind)] {
             let jp = if prefix == "SeatWind" {
                 "自風"
             } else {

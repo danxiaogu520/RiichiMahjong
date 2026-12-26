@@ -50,9 +50,14 @@ mod verification_regressions {
         assert!(audit.has_discrepancies());
         let error = replay.audit_strict(None).unwrap_err();
         assert!(error.to_string().contains(detail), "{error}");
+        let failure = replay.audit_verified(None).unwrap_err();
+        assert_eq!(failure.report(), Some(&audit));
         assert_eq!(
-            replay.audit_verified(None),
-            Err(VerificationError::Audit(error))
+            failure,
+            VerificationError::Invalid {
+                error,
+                audit: Box::new(audit)
+            }
         );
     }
 
@@ -909,9 +914,10 @@ fn full_verification_requires_decision_coverage_even_with_verified_results() {
     assert_eq!(invalid.verification_status(), VerificationStatus::Invalid);
     assert_eq!(
         replay.audit_verified(None),
-        Err(VerificationError::Audit(
-            replay.audit_strict(None).unwrap_err()
-        ))
+        Err(VerificationError::Invalid {
+            error: replay.audit_strict(None).unwrap_err(),
+            audit: Box::new(invalid),
+        })
     );
 }
 

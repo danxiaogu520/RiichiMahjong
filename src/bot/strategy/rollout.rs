@@ -293,10 +293,11 @@ mod tests {
         let mut game = Engine::new(GameConfig::majsoul(mode, GameLength::Tonpuu)).unwrap();
         let mut tiles: Vec<_> = mode.tile_set().tiles().collect();
         Stream(42).shuffle(&mut tiles);
-        game.submit(GameMessage::Wall {
+        let step = game.submit(GameMessage::Wall {
             window_id: WindowId::new(1),
             wall: Wall::new(tiles).unwrap(),
         });
+        assert_eq!(step.status, SubmitStatus::Accepted);
         game.view_for(Seat::EAST).unwrap()
     }
 

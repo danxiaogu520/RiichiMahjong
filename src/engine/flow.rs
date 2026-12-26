@@ -1199,8 +1199,8 @@ mod tests {
     #[cfg(feature = "record")]
     #[test]
     fn majsoul_dealer_sees_fourteen_opening_tiles_and_discards_tedashi() {
-        use crate::engine_log::{project_state, SeatStage};
         use crate::rules::DealerOpening;
+        use crate::trace::{project_state, SeatStage};
 
         for (mode, fresh_wall) in [
             (GameMode::FourPlayer, wall(0, 135)),
@@ -1409,7 +1409,8 @@ mod tests {
 
         // 南家跳过抢拔北：南家进入立直振听+同巡振听，无役的西家也进入同巡振听。
         let mut e = restored(state, Seat::EAST, draw_turn(tile(TileType::NORTH, 3)));
-        act(&mut e, Seat::EAST, Action::Kita(tile(TileType::NORTH, 3)));
+        let kita = act(&mut e, Seat::EAST, Action::Kita(tile(TileType::NORTH, 3)));
+        assert_eq!(kita.status, SubmitStatus::Accepted);
         let step = choose(&mut e, Seat::SOUTH, Choice::Response(Response::Pass));
         assert_eq!(step.status, SubmitStatus::Accepted);
         assert!(e.table().players[Seat::SOUTH].furiten.riichi);

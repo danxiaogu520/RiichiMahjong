@@ -49,7 +49,7 @@ pub(super) fn evaluate(
     let mut ctx = AgariContext {
         mode: v.config.mode,
         round_wind: r.round_wind,
-        seat_wind: v.observer.seat_wind_in(r.dealer, v.config.mode),
+        seat_wind: v.observer.try_seat_wind_in(r.dealer, v.config.mode)?,
         method: AgariMethod::Tsumo,
         riichi: if declare {
             AgariRiichi::Normal { ippatsu: false }

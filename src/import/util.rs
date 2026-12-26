@@ -9,16 +9,32 @@ use crate::record::TileFace;
 use super::ReplayError;
 
 pub(crate) fn maybe_decompress_gzip(bytes: &[u8]) -> Result<Cow<'_, [u8]>, ReplayError> {
-    if bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
-        let mut decoder = GzDecoder::new(bytes);
+    decompress_with_limit(bytes, None)
+}
+
+pub(super) fn decompress_with_limit(
+    bytes: &[u8],
+    limit: Option<usize>,
+) -> Result<Cow<'_, [u8]>, ReplayError> {
+    let raw = if bytes.starts_with(&[0x1f, 0x8b]) {
+        // Read one extra byte to distinguish EOF exactly at the limit from
+        // oversized output, without expanding the rest of the stream.
+        let read_limit = limit.map_or(u64::MAX, |n| (n as u64).saturating_add(1));
         let mut out = Vec::new();
-        decoder
+        GzDecoder::new(bytes)
+            .take(read_limit)
             .read_to_end(&mut out)
             .map_err(|e| ReplayError::Io(e.to_string()))?;
-        Ok(Cow::Owned(out))
+        Cow::Owned(out)
     } else {
-        Ok(Cow::Borrowed(bytes))
+        Cow::Borrowed(bytes)
+    };
+    if let Some(limit) = limit {
+        if raw.len() > limit {
+            return Err(ReplayError::DecompressedTooLarge { limit });
+        }
     }
+    Ok(raw)
 }
 
 pub(crate) fn decode_utf8(bytes: &[u8]) -> Result<&str, ReplayError> {

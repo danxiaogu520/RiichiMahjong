@@ -9,6 +9,15 @@ use std::{error::Error, fmt};
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ReplayError {
+    /// The input slice already exceeded the configured byte limit.
+    InputTooLarge {
+        limit: usize,
+        actual: usize,
+    },
+    /// Plain or expanded data exceeded the byte limit. Decoding stopped early.
+    DecompressedTooLarge {
+        limit: usize,
+    },
     Io(String),
     Utf8(String),
     Format(String),
@@ -23,6 +32,13 @@ pub enum ReplayError {
 impl fmt::Display for ReplayError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InputTooLarge { limit, actual } => write!(
+                f,
+                "replay input is {actual} bytes, exceeding the {limit}-byte limit"
+            ),
+            Self::DecompressedTooLarge { limit } => {
+                write!(f, "decoded replay exceeds the {limit}-byte limit")
+            }
             Self::Io(detail) => write!(f, "replay I/O error: {detail}"),
             Self::Utf8(detail) => write!(f, "replay UTF-8 error: {detail}"),
             Self::Format(detail) => write!(f, "invalid replay format: {detail}"),

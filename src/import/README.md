@@ -6,6 +6,34 @@
 
 Check `inferred_rules` before analysis. Pass a known configuration to `audit` or set `config` on the observations when you know the original rules. Wall positions use source indices. Seeds and unrecognized wall layouts remain in `source_hint`.
 
+## Limiting replay sizes
+
+`parse_with_limits` uses the same detection order as `parse`. For example,
+the following limits allow 1 MiB of input and 8 MiB after decoding.
+
+```rust
+use riichi_mahjong::import::{parse_with_limits, ParseLimits, ReplayError};
+use riichi_mahjong::record::Record;
+
+fn read_upload(bytes: &[u8]) -> Result<Record, ReplayError> {
+    parse_with_limits(bytes, ParseLimits {
+        max_input_bytes: Some(1024 * 1024),
+        max_decompressed_bytes: Some(8 * 1024 * 1024),
+    })
+}
+```
+
+- `max_input_bytes` checks the original slice first. Oversized input returns
+  `ReplayError::InputTooLarge { limit, actual }`.
+- `max_decompressed_bytes` applies to plain data and each gzip decoding pass.
+  A decoder reads at most one byte past the limit to detect overflow and
+  returns `ReplayError::DecompressedTooLarge { limit }`.
+- Both limits are inclusive. Set either to `None` to leave that stage unlimited.
+  `ParseLimits::default()`, `parse` and direct format parsers impose no byte cap.
+
+The caller controls buffering before passing in the slice. These limits do
+not bound memory for parsed structures.
+
 ## Supported Formats
 
 | Platform / Format | Entry Points | Supported Inputs | 4P / 3P |

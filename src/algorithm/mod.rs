@@ -27,7 +27,7 @@ pub(crate) use evaluation::{can_agari_view, ron_agari_view};
 pub use fu::{FixedFuReason, FuItem, FuReason, FuResult};
 pub use mask::{TileMask, TileMaskIter};
 pub use shanten::{
-    improvements, improvements_mask, shanten, shanten_breakdown, ukeire, ukeire_mask,
+    improvements, improvements_mask, shanten, shanten_breakdown, try_shanten, ukeire, ukeire_mask,
     DiscardAnalysis, DiscardReport, DrawAnalysis, HandPattern, Improvement, ShantenBreakdown,
 };
 pub use shape::{

@@ -7,6 +7,7 @@ use crate::rules::GameConfig;
 
 /// Raw totals for one policy slot. Divide by matches for placements, rounds for wins and deal-ins.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BotStats {
     pub matches: u64,
     pub rounds: u64,
@@ -20,6 +21,7 @@ pub struct BotStats {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum EvaluationError {
     InvalidRules(crate::rules::RulesError),
     MissingChoice(usize),

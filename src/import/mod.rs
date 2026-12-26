@@ -19,7 +19,18 @@ use crate::record::Record;
 pub use model::ReplayError;
 use serde_json::Value;
 
+/// Inclusive byte limits for [`parse_with_limits`]. Each limit defaults to
+/// `None` (unlimited). A limit of zero permits only empty data at that stage.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ParseLimits {
+    /// Size of the original slice, before gzip detection.
+    pub max_input_bytes: Option<usize>,
+    /// Size of the plain replay or the output of each gzip decoding pass.
+    pub max_decompressed_bytes: Option<usize>,
+}
+
 /// Auto-detects and parses replay bytes from any supported platform (transparently decompressing `.gz`).
+/// Use [`parse_with_limits`] to bound input and decoded sizes.
 ///
 /// Detection order:
 /// 1. Tenhou XML (`<mjloggm` / `<?xml`)
@@ -31,7 +42,35 @@ use serde_json::Value;
 ///    - MJAI JSONL (lines containing `"type"`)
 /// 4. Native Mahjong Soul Protobuf binary (`ResGameRecord` / `Wrapper` / `GameDetailRecords`)
 pub fn parse(bytes: &[u8]) -> Result<Record, ReplayError> {
-    let raw = util::maybe_decompress_gzip(bytes)?;
+    parse_with_limits(bytes, ParseLimits::default())
+}
+
+/// Parses the same formats as [`parse`], checking the original input before
+/// decoding and limiting each gzip read to at most one byte beyond the cap.
+/// These limits apply to replay bytes, not the memory used by parsed objects.
+///
+/// ```
+/// use riichi_mahjong::import::{parse_with_limits, ParseLimits, ReplayError};
+/// let limits = ParseLimits {
+///     max_input_bytes: Some(1024 * 1024),
+///     max_decompressed_bytes: Some(8 * 1024 * 1024),
+/// };
+/// let log = br#"{"type":"start_game","names":["A","B","C","D"]}
+/// {"type":"end_game"}"#;
+/// let game = parse_with_limits(log, limits)?;
+/// assert_eq!(game.players.len(), 4);
+/// # Ok::<(), ReplayError>(())
+/// ```
+pub fn parse_with_limits(bytes: &[u8], limits: ParseLimits) -> Result<Record, ReplayError> {
+    if let Some(limit) = limits.max_input_bytes {
+        if bytes.len() > limit {
+            return Err(ReplayError::InputTooLarge {
+                limit,
+                actual: bytes.len(),
+            });
+        }
+    }
+    let raw = util::decompress_with_limit(bytes, limits.max_decompressed_bytes)?;
     if let Ok(text) = util::decode_utf8(&raw) {
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -72,7 +111,7 @@ pub fn parse(bytes: &[u8]) -> Result<Record, ReplayError> {
             ));
         }
     }
-    majsoul::parse_protobuf(&raw)
+    majsoul::parse_protobuf_with_limit(&raw, limits.max_decompressed_bytes)
 }
 
 fn is_mjai_event(v: &Value) -> bool {

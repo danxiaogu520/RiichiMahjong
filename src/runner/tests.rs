@@ -8,11 +8,11 @@ use tokio::time::timeout;
 use super::*;
 use crate::core::{Action, GameMode, Response, Seat, SeatMap, TileType, Wall};
 use crate::engine::{Choice, GameChange, GameMessage, NextStep, SubmitStatus, WindowId};
-use crate::engine_log::{
+use crate::rules::{GameConfig, GameLength, RonClaims, Tobi};
+use crate::trace::{
     decode_jsonl, decode_line, encode_jsonl, encode_line, EngineLog, LogEntry, LogLine, MessageId,
     SeatCursor, SeatDecision, SeatStage,
 };
-use crate::rules::{GameConfig, GameLength, RonClaims, Tobi};
 
 const EAST: Seat = Seat::EAST;
 const SOUTH: Seat = Seat::SOUTH;
@@ -339,7 +339,7 @@ async fn unsupported_header_prevents_tail_repair() {
     assert!(matches!(
         Runner::recover(store.clone()).await,
         Err(RunnerError::Log(
-            crate::engine_log::LogError::UnsupportedFormatVersion { version: 2 }
+            crate::trace::LogError::UnsupportedFormatVersion { version: 2 }
         ))
     ));
     assert_eq!(store.snapshot().unwrap(), before);
@@ -964,18 +964,24 @@ async fn contradictory_cas_results_stop_on_the_first_attempt() {
 #[tokio::test]
 async fn invalid_config_and_rules_do_not_create_a_record() {
     let store = MemoryLogStore::new();
-    assert!(matches!(
-        Runner::start_with_config(
-            rules(),
-            store.clone(),
-            RunnerConfig {
-                subscriber_capacity: 0,
-                ..config()
-            }
-        )
-        .await,
-        Err(RunnerError::InvalidConfig(_))
-    ));
+    let invalid_config = RunnerConfig {
+        subscriber_capacity: 0,
+        ..config()
+    };
+    let expected = invalid_config.validate().unwrap_err();
+    assert!(matches!(expected, RunnerError::InvalidConfig(_)));
+    assert_eq!(
+        Runner::start_with_config(rules(), &store, invalid_config)
+            .await
+            .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        Runner::recover_with_config(&store, invalid_config)
+            .await
+            .unwrap_err(),
+        expected
+    );
     let mut invalid = rules();
     invalid.settlement.honba = Some(crate::rules::HonbaRules {
         ron: 0,

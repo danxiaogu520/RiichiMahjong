@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::core::{Action, Discard, Hand, Meld, Response, Seat, SeatMap, Tile, TileType};
+use crate::core::{Action, Discard, GameMode, Hand, Meld, Response, Seat, SeatMap, Tile, TileType};
 use crate::engine::{
     ActionTurn, DiscardRef, EndReason, EndResult, FuritenState, GameChange, GameResult, GameStage,
     GameState, KanProposal, Phase, ResponseSlot, ResponseSource, RiichiKind, RiichiSticks,
@@ -267,10 +267,7 @@ fn held_draw(phase: &Phase) -> Option<(Seat, Tile)> {
 /// Returns an error for an inactive observer or invalid snapshot fields.
 pub fn project_state(state: &GameState, observer: Seat) -> Result<SeatObservation, LogError> {
     if !state.config.mode.contains_seat(observer) {
-        return Err(LogError::invalid(
-            None,
-            "observer seat is not active in this game mode",
-        ));
+        return Err(LogError::InvalidSeat(observer));
     }
     state
         .validate_snapshot_fields()
@@ -458,21 +455,55 @@ pub enum SeatVisibleChange {
     },
 }
 
-/// Returns an empty batch if a round starts without a hand for the observer.
-/// For batches without a round start, callers must check the observer against the game mode.
+/// Projects a batch for an already validated observer. Returns an empty batch
+/// if a round starts without a hand for that seat. Prefer [`try_project_changes`]
+/// to check the seat even when there is no opening in this batch.
 pub fn project_changes(changes: &[GameChange], observer: Seat) -> Vec<SeatVisibleChange> {
-    // Reject the entire batch rather than emitting events without its opening hand.
-    if changes.iter().any(|change| {
-        matches!(change,
-            GameChange::RoundStarted { initial_hands, .. } if initial_hands.get(observer).is_none()
-        )
-    }) {
-        return Vec::new();
+    project_batch(changes, observer, None).unwrap_or_default()
+}
+
+/// Checks the observer against the match mode before projecting any changes.
+/// An inactive observer returns [`LogError::InvalidSeat`]. A different opening
+/// mode is an invalid log. A valid batch can have no visible changes.
+pub fn try_project_changes(
+    changes: &[GameChange],
+    observer: Seat,
+    mode: GameMode,
+) -> Result<Vec<SeatVisibleChange>, LogError> {
+    if !mode.contains_seat(observer) {
+        return Err(LogError::InvalidSeat(observer));
     }
-    changes
-        .iter()
-        .filter_map(|change| project_change(change, observer))
-        .collect()
+    project_batch(changes, observer, Some(mode))
+}
+
+fn project_batch(
+    changes: &[GameChange],
+    observer: Seat,
+    mode: Option<GameMode>,
+) -> Result<Vec<SeatVisibleChange>, LogError> {
+    let mut visible = Vec::new();
+    for change in changes {
+        if let GameChange::RoundStarted {
+            initial_hands,
+            points,
+            ..
+        } = change
+        {
+            if mode.is_some_and(|m| initial_hands.mode() != m || points.mode() != m) {
+                return Err(LogError::invalid(
+                    None,
+                    "opening seat maps do not match game mode",
+                ));
+            }
+            if initial_hands.get(observer).is_none() {
+                return Err(LogError::InvalidSeat(observer));
+            }
+        }
+        if let Some(change) = project_change(change, observer) {
+            visible.push(change);
+        }
+    }
+    Ok(visible)
 }
 
 pub(crate) fn project_change(change: &GameChange, observer: Seat) -> Option<SeatVisibleChange> {
@@ -619,15 +650,12 @@ impl EngineLog {
     pub fn seat_history(&self, observer: Seat) -> Result<Vec<SeatHistoryUpdate>, LogError> {
         self.validate()?;
         if !self.config.mode.contains_seat(observer) {
-            return Err(LogError::invalid(
-                None,
-                "observer seat is not active in this game mode",
-            ));
+            return Err(LogError::InvalidSeat(observer));
         }
         let mut updates = Vec::new();
         let mut cursor = SeatCursor::default();
         self.walk(|batch| {
-            let changes = project_changes(batch.changes, observer);
+            let changes = try_project_changes(batch.changes, observer, self.config.mode)?;
             if !changes.is_empty() {
                 cursor = cursor
                     .next()
@@ -662,9 +690,8 @@ impl EngineLog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::GameMode;
     use crate::engine::{Choice, Engine, GameMessage, SubmitStatus};
-    use crate::engine_log::test_support::*;
+    use crate::trace::test_support::*;
 
     #[test]
     fn private_locks_do_not_change_another_seats_snapshot_or_cursor() {
@@ -773,7 +800,7 @@ mod tests {
             drawn,
         );
         let wid = id(&engine);
-        send(
+        send_accepted(
             &mut record,
             &mut engine,
             GameMessage::Wall {
@@ -782,7 +809,7 @@ mod tests {
             },
         );
         let wid = id(&engine);
-        send(
+        send_accepted(
             &mut record,
             &mut engine,
             GameMessage::Choose {
@@ -805,6 +832,18 @@ mod tests {
             .unwrap();
         assert!(!project_changes(opening, Seat::EAST).is_empty());
         assert!(project_changes(opening, Seat::NORTH).is_empty());
+        assert_eq!(
+            try_project_changes(opening, Seat::EAST, GameMode::ThreePlayer).unwrap(),
+            project_changes(opening, Seat::EAST)
+        );
+        assert_eq!(
+            try_project_changes(opening, Seat::NORTH, GameMode::ThreePlayer),
+            Err(LogError::InvalidSeat(Seat::NORTH))
+        );
+        assert!(matches!(
+            try_project_changes(opening, Seat::EAST, GameMode::FourPlayer),
+            Err(LogError::InvalidLog { .. })
+        ));
         assert!(record.seat_history(Seat::NORTH).is_err());
         assert!(record.seat_observation(Seat::NORTH).is_err());
         let south_obs = record.seat_observation(Seat::SOUTH).unwrap();
@@ -836,7 +875,7 @@ mod tests {
             }
         }
         let (record, engine) = opened(rules());
-        let index = crate::engine_log::RoundIndex::build(&record).unwrap();
+        let index = crate::trace::RoundIndex::build(&record).unwrap();
         check(index.get(0).unwrap(), None);
         let SeatStage::Playing(round) = project_state(engine.state(), Seat::EAST).unwrap().stage
         else {

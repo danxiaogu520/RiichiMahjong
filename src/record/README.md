@@ -1,6 +1,6 @@
 # `riichi_mahjong::record`
 
-A `Record` holds the facts of a game, including an ongoing or incomplete game. All sources use the same structure and the same `Event` type. Enable `record` (default) for timelines and [engine logs](../engine_log/README.md). Enable `import` for external formats.
+A `Record` holds the facts of a game, including an ongoing or incomplete game. All sources use the same structure and the same `Event` type. Enable `record` (default) for timelines and [engine logs](../trace/README.md). Enable `import` for external formats.
 
 ## Creating a record
 
@@ -31,11 +31,42 @@ A `TileFace` can carry a known physical copy. Missing copy numbers remain unknow
 
 | Status | Meaning | `audit_strict` | `audit_verified` |
 | --- | --- | --- | --- |
-| `Invalid` | A timeline conflict, legality warning or confirmed result discrepancy, even if other checks lack evidence | Error | `VerificationError::Audit` |
+| `Invalid` | A timeline conflict, legality warning or confirmed result discrepancy, even if other checks lack evidence | Error | `VerificationError::Invalid` containing the first error and the report |
 | `Inconclusive` | No confirmed discrepancy, but evidence is incomplete | Success | `VerificationError::Inconclusive` containing the report |
 | `Verified` | All five checks below pass under the selected configuration | Success | Success |
 
 An event stream that cannot be replayed causes an error before a report is available. `is_strictly_legal()` means `!has_discrepancies()`. Only `Verified` makes `is_fully_verified()` true.
+
+### Handling errors
+
+In 0.3, handle the errors relevant to your application and keep a fallback
+arm for future variants. `RecordError::AtEvent` includes a zero-based round
+and an event index within that round. `Tracker`, `AtEvent` and `Log` retain
+the original error through `std::error::Error::source`.
+
+```rust
+use riichi_mahjong::record::{Record, RecordError, VerificationError};
+
+fn verify(record: &Record) -> Result<(), VerificationError> {
+    match record.audit_verified(None) {
+        Ok(_) => Ok(()),
+        Err(failure) => {
+            match &failure {
+                VerificationError::Audit(RecordError::AtEvent {
+                    round_index, event_index, source,
+                }) => eprintln!("round {round_index}, event {event_index}: {source}"),
+                VerificationError::Invalid { error, .. } => eprintln!("{error}"),
+                _ => eprintln!("{failure}"),
+            }
+            // Both Invalid and Inconclusive retain the complete audit.
+            if let Some(report) = failure.report() {
+                eprintln!("{} warnings", report.warnings().count());
+            }
+            Err(failure)
+        }
+    }
+}
+```
 
 ### Full verification requirements
 
@@ -51,4 +82,4 @@ Tile comparisons use face, red status and any supplied copy number. The audit re
 
 Verification covers recorded play under the chosen rules. It cannot authenticate the original rules, wall order, unrecorded passes or private command history.
 
-Use Serde JSON for a `Record`. The [engine log](../engine_log/README.md) owns receipt order, rejected submissions, window IDs, versioned JSONL, deterministic verification and recovery. A timeline alone cannot restore pending commands.
+Use Serde JSON for a `Record`. The [engine log](../trace/README.md) owns receipt order, rejected submissions, window IDs, versioned JSONL, deterministic verification and recovery. A timeline alone cannot restore pending commands.

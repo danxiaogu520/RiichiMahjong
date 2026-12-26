@@ -27,8 +27,8 @@ use riichi_mahjong::engine::{
     response_window, EndReason, Engine, GameChange, GameMessage, GameState, NextStep, Phase,
     ResponseSlot, ResponseSource, RoundView, SubmitStatus, WindowId,
 };
-use riichi_mahjong::engine_log::{decode_line, encode_line, LogEntry, LogLine, MessageId};
 use riichi_mahjong::rules::{AgariRules, GameConfig, GameLength};
+use riichi_mahjong::trace::{decode_line, encode_line, LogEntry, LogLine, MessageId};
 
 const SEED: u64 = 0x6d61_686a_6f6e_6701;
 const SAMPLES: usize = 7;

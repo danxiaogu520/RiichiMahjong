@@ -16,7 +16,9 @@ fn yaku_path(v: &PlayerView, hand: &Hand, melds: &Melds) -> bool {
     let Some(r) = &v.round else {
         return false;
     };
-    let wind = v.observer.seat_wind_in(r.dealer, v.config.mode);
+    let Some(wind) = v.observer.try_seat_wind_in(r.dealer, v.config.mode) else {
+        return false;
+    };
     let value = |t: TileType| t == wind || t == r.round_wind || t.index() >= TileType::HAKU.index();
     melds
         .as_slice()

@@ -241,12 +241,28 @@ impl Special {
 ///
 /// Returns `-1` for a complete hand, `0` for tenpai, or `i8::MAX` if the hand is empty,
 /// has a tile count divisible by 3, or contains tiles outside `tile_set`.
+/// Use [`try_shanten`] to distinguish invalid input before doing arithmetic.
 #[inline]
 pub fn shanten(counts: &TileCounts, tile_set: TileSet) -> i8 {
     match tile_set {
         TileSet::FourPlayer => shanten_full(counts),
         TileSet::ThreePlayer => shanten_sanma(counts),
     }
+}
+
+/// Returns [`shanten()`] for a valid concealed hand. Empty hands, sizes divisible
+/// by three and tiles outside the selected tile set return `None`.
+///
+/// ```
+/// use riichi_mahjong::{algorithm::try_shanten, core::TileSet};
+/// let hand = "123m456p789s1122z".parse().unwrap();
+/// assert_eq!(try_shanten(&hand, TileSet::FourPlayer), Some(0));
+/// assert_eq!(try_shanten(&hand, TileSet::ThreePlayer), None);
+/// ```
+#[inline]
+pub fn try_shanten(counts: &TileCounts, tile_set: TileSet) -> Option<i8> {
+    let value = shanten(counts, tile_set);
+    (value != i8::MAX).then_some(value)
 }
 
 #[derive(Debug, Clone, Copy)]

@@ -30,13 +30,14 @@ use prost::Message;
 
 use riichi_mahjong::core::{GameMode, Seat, TileType};
 use riichi_mahjong::import::mjai::Event;
-use riichi_mahjong::import::{majsoul, mjai as replay_mjai, parse, riichi_city, tenhou};
+use riichi_mahjong::import::{
+    majsoul, mjai as replay_mjai, parse, parse_with_limits, riichi_city, tenhou, ParseLimits,
+    ReplayError,
+};
 use riichi_mahjong::rules::GameLength;
 
 #[test]
 fn auto_detected_mjai_preserves_line_numbers_and_errors() {
-    use riichi_mahjong::import::ReplayError;
-
     let input = concat!(
         "\n",
         r#"{"type":"start_game","names":["A","B","C","D"]}"#,
@@ -61,6 +62,102 @@ fn gzip(data: &[u8]) -> Vec<u8> {
     let mut enc = GzEncoder::new(Vec::new(), Compression::default());
     enc.write_all(data).unwrap();
     enc.finish().unwrap()
+}
+
+#[test]
+fn replay_limits_are_inclusive_and_independent() {
+    let plain = include_bytes!("fixtures/replay/tenhou-four-player.json");
+    let compressed = gzip(plain);
+    let expected = parse(plain).unwrap();
+    for input in [plain.as_slice(), compressed.as_slice()] {
+        let exact = ParseLimits {
+            max_input_bytes: Some(input.len()),
+            max_decompressed_bytes: Some(plain.len()),
+        };
+        assert_eq!(parse_with_limits(input, exact).unwrap(), expected);
+        assert_eq!(
+            parse_with_limits(input, ParseLimits::default()).unwrap(),
+            expected
+        );
+        let input_limit = input.len() - 1;
+        assert_eq!(
+            parse_with_limits(
+                input,
+                ParseLimits {
+                    max_input_bytes: Some(input_limit),
+                    ..Default::default()
+                }
+            ),
+            Err(ReplayError::InputTooLarge {
+                limit: input_limit,
+                actual: input.len()
+            })
+        );
+        let limit = plain.len() - 1;
+        assert_eq!(
+            parse_with_limits(
+                input,
+                ParseLimits {
+                    max_decompressed_bytes: Some(limit),
+                    ..Default::default()
+                }
+            ),
+            Err(ReplayError::DecompressedTooLarge { limit })
+        );
+    }
+    assert_eq!(
+        parse_with_limits(
+            &compressed,
+            ParseLimits {
+                max_input_bytes: Some(usize::MAX),
+                max_decompressed_bytes: Some(usize::MAX),
+            }
+        )
+        .unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn replay_limits_stop_gzip_early_and_cover_the_protobuf_fallback() {
+    let decoded_limit = |limit| ParseLimits {
+        max_decompressed_bytes: Some(limit),
+        ..Default::default()
+    };
+    let plain = vec![b' '; 128 * 1024];
+    let mut compressed = gzip(&plain);
+    let nested = gzip(&compressed);
+    // The outer stream fits, the Protobuf fallback must bound the second pass too.
+    let limit = compressed.len();
+    assert!(limit < plain.len());
+    assert_eq!(
+        parse_with_limits(&nested, decoded_limit(limit)),
+        Err(ReplayError::DecompressedTooLarge { limit })
+    );
+    // Missing trailer: a bounded decoder should stop before reaching the corruption.
+    compressed.truncate(compressed.len() - 8);
+    assert_eq!(
+        parse_with_limits(&compressed, decoded_limit(0)),
+        Err(ReplayError::DecompressedTooLarge { limit: 0 })
+    );
+    assert!(matches!(
+        parse_with_limits(&compressed, decoded_limit(plain.len())),
+        Err(ReplayError::Io(_))
+    ));
+    assert_eq!(
+        parse_with_limits(
+            &compressed,
+            ParseLimits {
+                max_input_bytes: Some(0),
+                max_decompressed_bytes: Some(0),
+            }
+        ),
+        Err(ReplayError::InputTooLarge {
+            limit: 0,
+            actual: compressed.len()
+        })
+    );
+    assert_eq!(parse_with_limits(&[], decoded_limit(0)), parse(&[]));
 }
 
 // =========================================================================
@@ -727,6 +824,17 @@ fn majsoul_protobuf_v210715_v0_and_json_produce_consistent_events_for_4p_and_3p(
     // 同时测裸 ResGameRecord、gzip 包装、parse 以及 v0 `records` 裸 GameDetailRecords。
     let replay = majsoul::parse_protobuf(&res_bytes).unwrap();
     assert_eq!(parse(&gzip(&res_bytes)).unwrap(), replay);
+    assert_eq!(
+        parse_with_limits(
+            &gzip(&res_bytes),
+            ParseLimits {
+                max_decompressed_bytes: Some(res_bytes.len()),
+                ..Default::default()
+            }
+        )
+        .unwrap(),
+        replay
+    );
 
     let detail_v0 = TestDetailRecords {
         records: wrappers,
@@ -1204,7 +1312,7 @@ fn majsoul_notile_liuju_ankan_and_riichi_city_kakan_tsumo_and_suggested_configs(
 
 #[test]
 fn native_replay_retains_rules_and_allows_explicit_overrides() {
-    use riichi_mahjong::engine_log::EngineLog;
+    use riichi_mahjong::trace::EngineLog;
 
     use riichi_mahjong::rules::GameConfig;
 
@@ -1229,9 +1337,9 @@ fn native_replay_retains_rules_and_allows_explicit_overrides() {
 fn external_and_native_replays_audit_through_event_tracker() {
     use riichi_mahjong::core::{Action, Response, SeatMap, Tile, TileType, Wall};
     use riichi_mahjong::engine::{
-        Choice, ChoiceOptions, Engine, EventTracker, GameMessage, NextStep,
+        Choice, ChoiceOptions, Engine, EventTracker, GameMessage, NextStep, SubmitStatus,
     };
-    use riichi_mahjong::engine_log::{
+    use riichi_mahjong::trace::{
         decode_archived_json, encode_archived_json, ArchivedLog, EngineLog, LogEntry, LogMetadata,
         MessageId,
     };
@@ -1254,13 +1362,13 @@ fn external_and_native_replays_audit_through_event_tracker() {
             message: msg.clone(),
         });
         let res = engine.submit(msg);
+        assert_eq!(res.status, SubmitStatus::Accepted);
         record.events.push(LogEntry::MessageProcessed {
             message_id: id,
-            status: res.status.clone(),
-            changes: res.changes.clone(),
-            next: res.next.clone(),
+            status: res.status,
+            changes: res.changes,
+            next: res.next,
         });
-        res
     };
 
     // 构造合法牌山：南家起手听 5p，东家摸切 5p#3 放铳（确保无重复物理牌）。

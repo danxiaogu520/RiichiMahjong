@@ -439,6 +439,20 @@ Point multiplication, multi-seat transfers, and ranking summation use sufficient
 
 ## 9. Built-In Presets
 
+Use `FourPlayerPreset::all()` or `ThreePlayerPreset::all()` to iterate over
+one mode in declaration order. Both iterators support `len()` and `rev()`.
+The existing `ALL` arrays remain available. To enumerate both modes
+without depending on array lengths, use `RulePreset::all()`.
+
+```rust
+use riichi_mahjong::rules::{GameConfig, GameLength, RulePreset};
+
+for preset in RulePreset::all() {
+    let config = GameConfig::from_preset(preset, GameLength::Hanchan);
+    assert_eq!(config.mode, preset.mode());
+}
+```
+
 The tables below list the complete field assignments for all 15 four-player presets and 3 online three-player presets. The three online platforms use `GameConfig::majsoul(mode, length)`, `GameConfig::tenhou(mode, length)`, and `GameConfig::riichi_city(mode, length)`; the 12 four-player league presets are zero-argument associated functions (fixed `FourPlayer` + `Hanchan`); and the unified entry point is `GameConfig::from_preset(RulePreset, GameLength)`. Even when a distribution branch is unreachable under a preset (such as multi-ron fields under head bump), deterministic field values are still specified for construction, serialization, and replay comparison.
 
 All 4-player league factories default to `GameLength::Hanchan`, `open_tanyao = true`, `ryuuiisou_requires_hatsu = false`, and `repeat_on_dealer_agari = true` (red-dora presets use `AkaDora::STANDARD_FOUR_PLAYER`; non-red presets use `AkaDora::Disabled`). All three online 3-player presets enable `kita = true`, `aka_dora = AkaDora::STANDARD_THREE_PLAYER`, `noten_pool = 2_000`, `honba = Some(HonbaRules::STANDARD_THREE_PLAYER)` (200 on ron, 100 per payer on tsumo), `starting_points = 35_000`, `target_points = Some(40_000)`, keep `kyuushu_kyuuhai` and `four_kans`, and disable the 4-player-only abortive draws (`four_wind_discards`, `four_riichi`, `triple_ron`). Their remaining differences are summarized below:
@@ -626,5 +640,5 @@ rules/
 | `core` | Provides `GameMode` (including `GameMode::player_count(self)`, `tile_set()`, `seats()`, etc.), `TileSet`, `SeatMap<T>`, `KitaTiles`, physical tiles, tile types, seats, melds, `Action`, and `Response`. `Action::Kita` corresponds to `agari.kita`, and `Action::KyuushuKyuuhai` corresponds to `abortive_draw.kyuushu_kyuuhai`. `core` never reads match-level configuration. |
 | `algorithm` | Theoretical shanten, ukeire, and improvement APIs explicitly accept `TileSet` (`TileSet::FourPlayer` / `TileSet::ThreePlayer`). `agari_info` accepts `&AgariContext` (including `mode` and `kita`) and `&AgariRules`, producing `AgariInfo` from winning facts, active indicators, and rules. Base points are read via `AgariInfo::base_points()`. |
 | `engine` | Holds a validated, match-immutable `GameConfig`. Reads 4-player vs. 3-player from `config.mode`, Tonpuu vs. Hanchan from `config.length`, and the active wind round from `RoundState.round_wind`. The engine handles legal options, response locking, tenpai qualification, kita and robbing kita, indicator reveals, honba counters, pao facts, and settlement. When riichi is established, active ippatsu is initialized to `config.agari.ippatsu`. Four wind discards produce `AbortReason::FourWindDiscards`. Ron source is stored in `EndReason::Ron { winners, source_seat }`, and exhaustive-draw outcomes in `EndReason::ExhaustiveDraw { tenpai, nagashi_mangan }`. `AgariDetails`, `PointTransfer`, and `RoundContinuation` are assembled into `EndResult`, and final match standings into `GameResult`. |
-| `engine_log` | Both the first JSONL line's `header.config` (`LogLine::Header { config }`) and the flattened `EngineLog.config` store the full configuration. Recovery replays under the recorded configuration and verifies adjudication. Review reads stored `GameChange` and `EndResult` values; single-seat projection exposes only seat-visible `SeatObservation` and `SeatVisibleChange` values. |
+| `trace` | Both the first JSONL line's `header.config` (`LogLine::Header { config }`) and the flattened `EngineLog.config` store the full configuration. Recovery replays under the recorded configuration and verifies adjudication. Review reads stored `GameChange` and `EndResult` values; single-seat projection exposes only seat-visible `SeatObservation` and `SeatVisibleChange` values. |
 | `runner` | `Runner::start(game_config, store)` runs `game_config.validate()` and persists the `header` before opening service. Recovery uses `record.config` directly. `SubmitReceipt` is returned and updates are published only after the submission result is durably persisted. Rooms, identity, timers, shuffling, and concrete storage backends are handled by higher server layers. |

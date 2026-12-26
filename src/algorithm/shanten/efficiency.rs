@@ -4,6 +4,7 @@ use super::{
 
 /// One draw and discard preserving shanten and increasing unseen effective copies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Improvement {
     pub draw: TileType,
     pub discard: TileType,
@@ -18,6 +19,7 @@ pub struct Improvement {
 /// Shape and unseen draw counts after discarding a particular tile type.
 /// Both masks exclude exhausted types. Counts are copies, not distinct types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DiscardReport {
     pub discard: TileType,
     pub shanten: ShantenBreakdown,
