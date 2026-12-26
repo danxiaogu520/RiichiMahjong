@@ -41,6 +41,12 @@ Tile-type notation uses `1m`–`9m`, `1p`–`9p`, `1s`–`9s`, and `1z`–`7z`, 
 
 ## 2. Seats, `SeatMap`, Hands, and Kita Tiles
 
+For input from a client or a replay, use `try_next_in`, `try_prev_in`,
+`try_distance_from_in`, `try_seat_wind_in` and `GameMode::try_opponents_in_order`.
+They return `None` if any supplied seat is inactive. Their counterparts
+without `try_` panic in both debug and release builds for inactive seats.
+North is a valid tile in sanma, but `Seat::NORTH` cannot act in a sanma match.
+
 `Seat` wraps a wind `TileType` and exposes four fixed table seats: `Seat::EAST`, `Seat::SOUTH`, `Seat::WEST`, and `Seat::NORTH`. `Seat::EAST` denotes the starting East seat throughout the entire match; 3-player mode activates only `EAST`, `SOUTH`, and `WEST`. Turn-order helpers are parameterized by mode: `next_in(mode)`, `prev_in(mode)`, `distance_from_in(origin, mode)`, `seat_wind_in(dealer, mode)`, and `Seat::from_index_in(index, mode)`. `engine` computes each player's round seat wind from their fixed seat and the current dealer—for example, when the starting South player is dealer, their fixed seat is `Seat::SOUTH` and their seat wind is `TileType::EAST`.
 
 `SeatMap<T>` is a compact, stack-allocated container holding 3 or 4 per-seat entries according to `GameMode`. On the wire it encodes as a flat JSON array of length 3 or 4, supporting indexing by `Seat`, checked access (`get` / `get_mut`), iteration, and mapping.

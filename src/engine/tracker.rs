@@ -1,7 +1,7 @@
 //! Wall-less, event-driven table state tracker supporting both single-seat partial observation
 //! and omniscient replay tracking.
 //!
-//! Consumes native [`crate::engine::GameChange`], projected `engine_log::SeatVisibleChange` (with the
+//! Consumes native [`crate::engine::GameChange`], projected `trace::SeatVisibleChange` (with the
 //! `record` feature), and typed observations (with the `record` feature), reusing the engine's
 //! exact shanten, wait, furiten, and legal-choice rules.
 

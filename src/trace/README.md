@@ -1,4 +1,4 @@
-# `riichi_mahjong::engine_log`
+# `riichi_mahjong::trace`
 
 The `record` feature enables this module. Use `EngineLog::to_record()` or `ArchivedLog::to_record()` to derive a [game timeline](../record/README.md).
 
@@ -27,14 +27,14 @@ pub struct ArchivedLog {
 }
 ```
 
-- `EngineLog` keeps a purely deterministic engine core: `record.config` stores the complete `GameConfig` actually used by the match (`mode`, `length`, `starting_points`, winning-hand, play, settlement, end-of-game, and ranking rules).
-- `ArchivedLog` / `LogMetadata` provides an optional archival display envelope (game ID, source, match title, start timestamp, player names, and arbitrary tags), serialized and deserialized via `encode_archived_json` / `decode_archived_json`. `ArchivedLog::fingerprint()` validates metadata (such as matching `player_names` mode) and delegates entirely to `record.fingerprint()`, so edits to display metadata never affect the deterministic semantic fingerprint.
+- `EngineLog` keeps a purely deterministic engine core: `log.config` stores the complete `GameConfig` actually used by the match (`mode`, `length`, `starting_points`, winning-hand, play, settlement, end-of-game, and ranking rules).
+- `ArchivedLog` / `LogMetadata` provides an optional archival display envelope (game ID, source, match title, start timestamp, player names, and arbitrary tags), serialized and deserialized via `encode_archived_json` / `decode_archived_json`. `ArchivedLog::fingerprint()` validates metadata (such as matching `player_names` mode) and delegates entirely to `log.fingerprint()`, so edits to display metadata never affect the deterministic semantic fingerprint.
 - Match-level state is `GameStage`, and the final outcome is `GameResult` (including `unallocated_riichi_sticks: RiichiSticks`). Within a round, `Phase` has five nodes: `Start`, `Draw`, `Action`, `Response`, and `End`.
 
 ## 2. Messages, Identifiers, and Record Events
 
 ```rust
-// Defined in `riichi_mahjong::engine`, used directly by `record`
+// Defined in `riichi_mahjong::engine`, used directly by `trace`
 pub struct WindowId(u64);
 
 pub enum GameMessage {
@@ -42,7 +42,7 @@ pub enum GameMessage {
     Choose { window_id: WindowId, seat: Seat, choice: Choice },
 }
 
-// Defined in `riichi_mahjong::record`
+// Defined in `riichi_mahjong::trace`
 pub struct MessageId(u64);
 
 pub enum LogEntry {
@@ -73,7 +73,7 @@ A `LogEntry` is a historical receipt or processing log entry; a `GameChange` is 
 
 ## 3. Engine Changes
 
-`GameChange` belongs to `riichi_mahjong::engine` (`engine::change`), and `record` stores that exact type. Every `Tile` retains its `0..=135` physical identity, and each round's `GameMessage::Wall` stores the complete wall sequence actually used (136 tiles for `GameMode::FourPlayer` / `TileSet::FourPlayer`, or 108 tiles for `GameMode::ThreePlayer` / `TileSet::ThreePlayer`; walls can also be converted to and from 2-character tile sequences via `Wall::from_tile_sequence` and `Wall::to_tile_sequence`).
+`GameChange` belongs to `riichi_mahjong::engine` (`engine::change`), and `trace` stores that exact type. Every `Tile` retains its `0..=135` physical identity, and each round's `GameMessage::Wall` stores the complete wall sequence actually used (136 tiles for `GameMode::FourPlayer` / `TileSet::FourPlayer`, or 108 tiles for `GameMode::ThreePlayer` / `TileSet::ThreePlayer`; walls can also be converted to and from 2-character tile sequences via `Wall::from_tile_sequence` and `Wall::to_tile_sequence`).
 
 ```rust
 pub enum GameChange {
@@ -167,7 +167,7 @@ Single-match writes are serialized. The outer driver persists `MessageReceived` 
 | API | Contract |
 |---|---|
 | `validate()` / `validate_complete()` | Checks full config, message IDs and received/processed pairing, round boundaries, mode-specific wall length and seat validity, physical tile ranges and ownership (including kita and robbing kita), per-seat initial hand sizes, and result/ledger consistency. `validate()` allows in-progress records to end at `Locked` or with one complete unprocessed `MessageReceived`; `validate_complete()` requires a confirmed match end. |
-| `verify_replay()` | Builds an `Engine` from `record.config`, replays processed messages in `message_id` order via normal `submit`, and compares `status`, `changes`, and `next` batch by batch. Verifies wall/hand alignment and cross-round point and riichi-stick (`RiichiSticks`) continuity, reporting the first mismatched `message_id` via `LogError::ReplayMismatch`. |
+| `verify_replay()` | Builds an `Engine` from `log.config`, replays processed messages in `message_id` order via normal `submit`, and compares `status`, `changes`, and `next` batch by batch. Verifies wall/hand alignment and cross-round point and riichi-stick (`RiichiSticks`) continuity, reporting the first mismatched `message_id` via `LogError::ReplayMismatch`. |
 | `fingerprint()` | Computes a canonical SHA-256 semantic digest (`LogFingerprint`, domain-separated with `"riichi-mahjong/engine-log/semantic\0"`) over a validated complete archive. Includes full config, actual walls, effective choices and lock order, game changes, and final settlement; excludes rejected resends, transport sequence IDs, derived indices, display metadata, formatting, and compression differences. |
 
 `validate()` allows faithfully recorded rejected illegal choices. The same physical tile may appear sequentially across the wall, hands, discards, melds, and kita; ownership is verified at each point in time, along with historical references such as `called_by` and `DiscardRef`.
@@ -176,9 +176,16 @@ Single-match writes are serialized. The outer driver persists `MessageReceived` 
 
 ## 6. Recovery, Historical Review, and Single-Seat Projection
 
+Use `try_project_changes(&step.changes, observer, config.mode)?` for a live
+batch. Pass the mode from the match configuration. An inactive observer
+returns `LogError::InvalidSeat` even for an empty batch. Opening seat maps
+must match the supplied mode. A valid observer may receive an empty vector
+when a batch contains only another player's private updates.
+The two-argument `project_changes` assumes the caller has validated the seat.
+
 - **Recovery and resumption.** Replay every complete received/processed pair and verify each batch. If the tail holds a single complete `MessageReceived`, restore to the preceding completed state, process that message once, and append the missing result. Verification neither duplicates history nor re-broadcasts past events.
 - **Historical review.** Read stored `changes` and `EndResult` in sequence. Historical han/fu, ura indicators, and payment breakdowns do not need to be recomputed against current rules. Opening snapshots support jumping to individual rounds; restoring a live partially answered window still requires replaying the relevant inputs or loading a trusted full-window engine snapshot.
 - **Single-seat projection.** An omniscient `EngineLog` uses one shared projection pipeline to produce `SeatObservation` (including `riichi_sticks: RiichiSticks`, `PublicPlayer.kita`, `SeatPhase::KitaResponse`, and `SeatDecision::deduplicated()`) and incremental `SeatVisibleChange` (including `RoundStarted { riichi_sticks, .. }`, `KitaDeclared` / `KitaEstablished`, and self-contained `SeatKan::Ankan { tiles }` / `SeatKan::Kakan { tile, meld_index, pon_tiles, pon_called }`) for reconnection, single-seat review, and AI. For seats inactive in 3-player mode (such as `Seat::NORTH`), `seat_history` and `seat_observation` explicitly return an error. A seat sees its own hand, draws, options, furiten state, and locked response; other seats see only permitted public facts. Unresolved opponent calls, opponent `Pass` responses, private furiten, and the full wall are never leaked. Clients and AI can feed projected updates directly into `riichi_mahjong::engine::EventTracker::apply_visible_change(&change)` (and query invisible-tile counts via `EventTracker::remaining_invisible` / `engine::remaining_invisible`) to maintain wall-less single-seat state.
 - **Seat cursor.** `SeatCursor` is an independent per-seat view cursor reused by `runner`. Snapshots and cursors are taken at the same commit point, and catch-up resumes strictly after that cursor. Player-facing output never exposes omniscient `message_id`, the full `NextStep::Choose.pending` map, or other seats' options. A commit containing only another seat's private changes never advances this seat's cursor.
 
-`record` is responsible for serializable record data, codecs, validation, round indexing, reconstruction, and seat projection. Running engines are owned by `runner`, while networking, file I/O, and database persistence are handled by upper layers and storage backends.
+`trace` is responsible for engine log data, codecs, validation, round indexing, reconstruction, and seat projection. Running engines are owned by `runner`, while networking, file I/O, and database persistence are handled by upper layers and storage backends.

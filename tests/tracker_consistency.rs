@@ -5,8 +5,8 @@ use riichi_mahjong::engine::{
     remaining_invisible, Choice, ChoiceOptions, Engine, EventTracker, GameChange, GameMessage,
     NextStep, Phase, ResponseSlot, TrackedResponse,
 };
-use riichi_mahjong::engine_log::project_changes;
 use riichi_mahjong::rules::{GameConfig, GameLength};
+use riichi_mahjong::trace::project_changes;
 
 #[test]
 fn declarations_are_public_before_replacement() {
@@ -41,7 +41,7 @@ fn declarations_are_public_before_replacement() {
         assert!(tracker.apply_visible_change(&invalid).is_err());
         assert_eq!(tracker.visible_counts(), before);
         let tiles = std::array::from_fn(|i| kind.with_copy(i as u8).unwrap());
-        use riichi_mahjong::engine_log::{SeatKan, SeatVisibleChange};
+        use riichi_mahjong::trace::{SeatKan, SeatVisibleChange};
         if mode == GameMode::ThreePlayer {
             let mut kita_tracker = tracker.clone();
             let north = riichi_mahjong::core::TileType::NORTH;

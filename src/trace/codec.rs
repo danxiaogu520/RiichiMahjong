@@ -348,7 +348,7 @@ fn read_lines(bytes: &[u8], recover: bool) -> Result<RecoveredJsonl, LogError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine_log::test_support::{complete, rules};
+    use crate::trace::test_support::{complete, rules};
 
     #[test]
     fn log_envelopes_require_an_explicit_version() {
@@ -449,7 +449,7 @@ mod tests {
     fn every_unterminated_cut_of_an_encoded_event_is_recoverable() {
         use crate::core::{Response, Seat};
         use crate::engine::{Choice, GameMessage, WindowId};
-        use crate::engine_log::MessageId;
+        use crate::trace::MessageId;
 
         let record = EngineLog::new(rules());
         let header = encode_jsonl(&record).unwrap();
@@ -499,7 +499,7 @@ mod tests {
     #[test]
     fn cuts_inside_three_digit_wall_tiles_and_cursor_preserve_the_header() {
         use crate::engine::{GameMessage, WindowId};
-        use crate::engine_log::MessageId;
+        use crate::trace::MessageId;
 
         let record = EngineLog::new(rules());
         let header = encode_jsonl(&record).unwrap();
@@ -507,7 +507,7 @@ mod tests {
             message_id: MessageId::new(1),
             message: GameMessage::Wall {
                 window_id: WindowId::new(1),
-                wall: crate::engine_log::test_support::wall(),
+                wall: crate::trace::test_support::wall(),
             },
         };
         let line = encode_line(&LogLine::Event(event)).unwrap();
@@ -609,7 +609,7 @@ mod tests {
     #[test]
     fn archived_record_envelope_preserves_metadata_without_altering_fingerprint() {
         use crate::core::SeatMap;
-        use crate::engine_log::LogMetadata;
+        use crate::trace::LogMetadata;
 
         let record = complete(false, true, false);
         let fp = record.fingerprint().unwrap();

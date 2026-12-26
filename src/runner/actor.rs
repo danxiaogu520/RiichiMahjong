@@ -2,11 +2,11 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::core::{GameMode, Seat, SeatMap};
 use crate::engine::{Engine, GameChange, GameMessage, StepResult};
-use crate::engine_log::{
-    decode_jsonl, decode_jsonl_recovering_tail, encode_line, project_changes, project_state,
+use crate::rules::GameConfig;
+use crate::trace::{
+    decode_jsonl, decode_jsonl_recovering_tail, encode_line, project_state, try_project_changes,
     LogEntry, LogLine, MessageId, SeatCursor, SeatHistoryUpdate, SeatRoundEnd, SeatVisibleChange,
 };
-use crate::rules::GameConfig;
 
 use super::durability::{conflict, inspect_append, read, Journal, Tail};
 use super::types::Subscriber;
@@ -63,7 +63,7 @@ impl Published {
         }
     }
 
-    /// Uses the same batch boundaries and projection as `record::seat_history`.
+    /// Uses the same batch boundaries and projection as `EngineLog::seat_history`.
     fn apply(
         &mut self,
         changes: &[GameChange],
@@ -88,7 +88,8 @@ impl Published {
             self.last_settlement = Some(end.clone());
         }
         for &seat in self.cursors.seats() {
-            let visible = project_changes(changes, seat);
+            let visible = try_project_changes(changes, seat, self.cursors.mode())
+                .expect("engine batches and active cursors share the match mode");
             if !visible.is_empty() {
                 let cursor = &mut self.cursors[seat];
                 *cursor = cursor

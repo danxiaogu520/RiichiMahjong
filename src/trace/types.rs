@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::SeatMap;
+use crate::core::{Seat, SeatMap};
 use crate::engine::{GameChange, GameMessage, NextStep, SubmitStatus};
 use crate::rules::GameConfig;
 
@@ -193,6 +193,8 @@ pub enum LogEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LogError {
+    /// The requested observer is inactive in this game mode.
+    InvalidSeat(Seat),
     UnsupportedFormatVersion {
         version: u32,
     },
@@ -233,6 +235,7 @@ impl LogError {
 impl fmt::Display for LogError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidSeat(seat) => write!(f, "observer {seat:?} is inactive in this game mode"),
             Self::UnsupportedFormatVersion { version } => {
                 write!(f, "unsupported log format version {version}")
             }

@@ -33,6 +33,11 @@ pub enum FourPlayerPreset {
 }
 
 impl FourPlayerPreset {
+    /// All four-player presets in declaration order.
+    pub fn all() -> impl ExactSizeIterator<Item = Self> + DoubleEndedIterator {
+        Self::ALL.into_iter()
+    }
+
     pub const ALL: [Self; 15] = [
         Self::Majsoul,
         Self::Tenhou,
@@ -63,6 +68,11 @@ pub enum ThreePlayerPreset {
 }
 
 impl ThreePlayerPreset {
+    /// All three-player presets in declaration order.
+    pub fn all() -> impl ExactSizeIterator<Item = Self> + DoubleEndedIterator {
+        Self::ALL.into_iter()
+    }
+
     pub const ALL: [Self; 3] = [Self::Majsoul, Self::Tenhou, Self::RiichiCity];
 }
 
@@ -76,6 +86,13 @@ pub enum RulePreset {
 }
 
 impl RulePreset {
+    /// All built-in presets, four-player first, followed by three-player.
+    pub fn all() -> impl DoubleEndedIterator<Item = Self> {
+        FourPlayerPreset::all()
+            .map(Self::FourPlayer)
+            .chain(ThreePlayerPreset::all().map(Self::ThreePlayer))
+    }
+
     pub const fn mode(self) -> GameMode {
         match self {
             Self::FourPlayer(_) => GameMode::FourPlayer,
@@ -892,7 +909,7 @@ mod tests {
 
     #[test]
     fn every_preset_validates_and_round_trips_as_complete_config() {
-        for preset in FourPlayerPreset::ALL {
+        for preset in FourPlayerPreset::all() {
             let rule_preset = RulePreset::from(preset);
             assert_eq!(rule_preset.mode(), GameMode::FourPlayer);
             let encoded_preset = serde_json::to_string(&rule_preset).expect("serialize preset");
@@ -912,7 +929,7 @@ mod tests {
             }
         }
 
-        for preset in ThreePlayerPreset::ALL {
+        for preset in ThreePlayerPreset::all() {
             let rule_preset = RulePreset::from(preset);
             assert_eq!(rule_preset.mode(), GameMode::ThreePlayer);
             let encoded_preset = serde_json::to_string(&rule_preset).expect("serialize 3p preset");

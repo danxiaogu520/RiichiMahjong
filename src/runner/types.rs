@@ -8,10 +8,10 @@ use tokio::sync::mpsc;
 
 use crate::core::{Action, Response, Seat, SeatMap};
 use crate::engine::{ChoiceOptions, Engine, NextStep, SubmitStatus, WindowId};
-use crate::engine_log::{
+use crate::rules::RulesError;
+use crate::trace::{
     LogError, MessageId, SeatCursor, SeatHistoryUpdate, SeatObservation, SeatVisibleChange,
 };
-use crate::rules::RulesError;
 
 use super::store::StoreError;
 
@@ -36,7 +36,20 @@ impl Default for RunnerConfig {
 }
 
 impl RunnerConfig {
-    pub(super) fn validate(self) -> Result<(), RunnerError> {
+    /// Checks queue capacities and storage attempts without a Tokio runtime or storage access.
+    /// Startup and recovery repeat this check before opening the log.
+    ///
+    /// Returns [`RunnerError::InvalidConfig`] if either capacity is outside
+    /// `1..=tokio::sync::Semaphore::MAX_PERMITS` or `storage_attempts` is zero.
+    ///
+    /// ```
+    /// use riichi_mahjong::runner::{RunnerConfig, RunnerError};
+    ///
+    /// let config = RunnerConfig { command_capacity: 128, ..Default::default() };
+    /// config.validate()?;
+    /// # Ok::<(), RunnerError>(())
+    /// ```
+    pub fn validate(self) -> Result<(), RunnerError> {
         let max = tokio::sync::Semaphore::MAX_PERMITS;
         if !(1..=max).contains(&self.command_capacity) {
             return Err(RunnerError::InvalidConfig("invalid command capacity"));

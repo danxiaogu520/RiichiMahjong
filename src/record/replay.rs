@@ -2,10 +2,30 @@ use super::{Event, Record};
 use crate::core::Seat;
 use crate::engine::{EventTracker, PlayerView, TrackerError};
 use crate::rules::GameConfig;
+use crate::trace::LogError;
 
+/// Failures while projecting, converting or replaying a game timeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RecordError {
-    InvalidRecord { detail: String },
+    /// Inactive seat or a seat outside the record's restricted perspective.
+    InvalidSeat(Seat),
+    /// The requested event prefix exceeds the number of recorded events.
+    PositionOutOfBounds {
+        requested: usize,
+        len: usize,
+    },
+    Tracker(TrackerError),
+    /// Zero-based round and round-local event indices in an audit.
+    AtEvent {
+        round_index: usize,
+        event_index: usize,
+        source: TrackerError,
+    },
+    Log(LogError),
+    InvalidRecord {
+        detail: String,
+    },
 }
 impl RecordError {
     pub(super) fn invalid(detail: impl Into<String>) -> Self {
@@ -16,14 +36,39 @@ impl RecordError {
 }
 impl std::fmt::Display for RecordError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self::InvalidRecord { detail } = self;
-        f.write_str(detail)
+        match self {
+            Self::InvalidSeat(seat) => write!(f, "seat {seat:?} outside record perspective"),
+            Self::PositionOutOfBounds { requested, len } => {
+                write!(f, "position {requested} beyond record length {len}")
+            }
+            Self::Tracker(error) => error.fmt(f),
+            Self::AtEvent {
+                round_index,
+                event_index,
+                source,
+            } => write!(f, "round {round_index} event {event_index}: {source}"),
+            Self::Log(error) => error.fmt(f),
+            Self::InvalidRecord { detail } => f.write_str(detail),
+        }
     }
 }
-impl std::error::Error for RecordError {}
+impl std::error::Error for RecordError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Tracker(error) | Self::AtEvent { source: error, .. } => Some(error),
+            Self::Log(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 impl From<TrackerError> for RecordError {
     fn from(e: TrackerError) -> Self {
-        Self::invalid(e.to_string())
+        Self::Tracker(e)
+    }
+}
+impl From<LogError> for RecordError {
+    fn from(e: LogError) -> Self {
+        Self::Log(e)
     }
 }
 
@@ -64,7 +109,7 @@ impl Record {
     }
     pub(crate) fn check_seat(&self, seat: Seat) -> Result<(), RecordError> {
         if !self.config.mode.contains_seat(seat) || self.observer.is_some_and(|s| s != seat) {
-            return Err(RecordError::invalid("seat outside record perspective"));
+            return Err(RecordError::InvalidSeat(seat));
         }
         Ok(())
     }
@@ -101,7 +146,10 @@ impl Record {
         let events = self
             .events
             .get(..count)
-            .ok_or_else(|| RecordError::invalid("position beyond record"))?;
+            .ok_or(RecordError::PositionOutOfBounds {
+                requested: count,
+                len: self.len(),
+            })?;
         let tracker = EventTracker::for_seat(self.config.clone(), seat)?.replay_prefix(events)?;
         let mut view = tracker.view_for(seat)?;
         if matches!(events.last(), Some(Event::GameEnded)) {

@@ -45,17 +45,34 @@ pub enum VerificationStatus {
     Verified,
 }
 
-/// A failed strict audit or a clean audit with insufficient evidence.
+/// Distinguishes an unreadable timeline from a completed audit with problems.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum VerificationError {
+    /// Replay stopped before a report was available.
     Audit(RecordError),
+    /// A confirmed discrepancy. The error matches [`Record::audit_strict`].
+    Invalid {
+        error: RecordError,
+        audit: Box<ReplayAudit>,
+    },
     Inconclusive(Box<ReplayAudit>),
+}
+
+impl VerificationError {
+    /// Returns the complete report whenever replay finished.
+    pub fn report(&self) -> Option<&ReplayAudit> {
+        match self {
+            Self::Audit(_) => None,
+            Self::Invalid { audit, .. } | Self::Inconclusive(audit) => Some(audit),
+        }
+    }
 }
 
 impl std::fmt::Display for VerificationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Audit(error) => error.fmt(f),
+            Self::Audit(error) | Self::Invalid { error, .. } => error.fmt(f),
             Self::Inconclusive(_) => {
                 f.write_str("insufficient evidence for full replay verification")
             }
@@ -66,7 +83,7 @@ impl std::fmt::Display for VerificationError {
 impl std::error::Error for VerificationError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Audit(error) => Some(error),
+            Self::Audit(error) | Self::Invalid { error, .. } => Some(error),
             Self::Inconclusive(_) => None,
         }
     }
@@ -174,8 +191,7 @@ impl Record {
         let mut tracker = match self.observer {
             Some(seat) => EventTracker::for_seat(config.clone(), seat),
             None => EventTracker::new(config.clone()),
-        }
-        .map_err(|e| RecordError::invalid(e.to_string()))?;
+        }?;
         let mut rounds = self.rounds();
         let observations: Vec<_> = rounds
             .iter()
@@ -509,9 +525,13 @@ impl Record {
                     _ => {}
                 }
 
-                tracker.apply_observation(event).map_err(|e| {
-                    RecordError::invalid(format!("round {round_index} event {event_index}: {e}"))
-                })?;
+                tracker
+                    .apply_observation(event)
+                    .map_err(|source| RecordError::AtEvent {
+                        round_index,
+                        event_index,
+                        source,
+                    })?;
             }
 
             gaps.extend(pending_riichi);
@@ -547,7 +567,34 @@ impl Record {
     /// settlement and game-end reports, or require [`Self::audit_verified`].
     pub fn audit_strict(&self, config: Option<GameConfig>) -> Result<ReplayAudit, RecordError> {
         let audit = self.audit(config)?;
-        for round in &audit.rounds {
+        audit.check_strict()?;
+        Ok(audit)
+    }
+
+    /// Requires full verification. Use [`VerificationError::report`] to inspect
+    /// all discrepancies or missing evidence without replaying the game again.
+    pub fn audit_verified(
+        &self,
+        config: Option<GameConfig>,
+    ) -> Result<ReplayAudit, VerificationError> {
+        let audit = self.audit(config).map_err(VerificationError::Audit)?;
+        if let Err(error) = audit.check_strict() {
+            return Err(VerificationError::Invalid {
+                error,
+                audit: Box::new(audit),
+            });
+        }
+        if audit.is_fully_verified() {
+            Ok(audit)
+        } else {
+            Err(VerificationError::Inconclusive(Box::new(audit)))
+        }
+    }
+}
+
+impl ReplayAudit {
+    fn check_strict(&self) -> Result<(), RecordError> {
+        for round in &self.rounds {
             let action = round
                 .legality_warnings
                 .first()
@@ -567,27 +614,12 @@ impl Record {
                 )));
             }
         }
-        if let Some(detail) = audit.timeline.differences.first() {
+        if let Some(detail) = self.timeline.differences.first() {
             return Err(RecordError::invalid(detail.clone()));
         }
-        if let Some(detail) = audit.game_end.differences.first() {
+        if let Some(detail) = self.game_end.differences.first() {
             return Err(RecordError::invalid(format!("game end: {detail}")));
         }
-        Ok(audit)
-    }
-
-    /// Requires full verification. Inconclusive errors retain the audit for diagnostics.
-    pub fn audit_verified(
-        &self,
-        config: Option<GameConfig>,
-    ) -> Result<ReplayAudit, VerificationError> {
-        let audit = self
-            .audit_strict(config)
-            .map_err(VerificationError::Audit)?;
-        if audit.is_fully_verified() {
-            Ok(audit)
-        } else {
-            Err(VerificationError::Inconclusive(Box::new(audit)))
-        }
+        Ok(())
     }
 }

@@ -4,7 +4,7 @@ use crate::core::GameMode;
 use crate::rules::GameLength;
 
 use crate::import::model::{Record, RecordSource, ReplayYaku};
-use crate::import::util::maybe_decompress_gzip;
+use crate::import::util::decompress_with_limit;
 use crate::import::ReplayError;
 
 use super::convert::{
@@ -287,7 +287,14 @@ struct RecordLiuJu {
 /// `Wrapper(.lq.ResGameRecord)`, `ResGameRecord`, `Wrapper(.lq.GameDetailRecords)`, and bare
 /// `GameDetailRecords`, across both v0 `records` and v210715 `actions`).
 pub fn parse_protobuf(bytes: &[u8]) -> Result<Record, ReplayError> {
-    let raw = maybe_decompress_gzip(bytes)?;
+    parse_protobuf_with_limit(bytes, None)
+}
+
+pub(in crate::import) fn parse_protobuf_with_limit(
+    bytes: &[u8],
+    limit: Option<usize>,
+) -> Result<Record, ReplayError> {
+    let raw = decompress_with_limit(bytes, limit)?;
     let (meta, detail) = unwrap_detail_records(&raw)?;
 
     let mut raw_wrappers: Vec<&[u8]> = Vec::new();

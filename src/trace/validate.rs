@@ -1086,9 +1086,9 @@ impl EngineLog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine_log::test_support::*;
-    use crate::engine_log::{decode_json, decode_jsonl, encode_json, encode_jsonl, LogEntry};
     use crate::rules::{DealerOpening, GameLength};
+    use crate::trace::test_support::*;
+    use crate::trace::{decode_json, decode_jsonl, encode_json, encode_jsonl, LogEntry};
 
     #[test]
     fn engine_replays_a_complete_game_to_the_end() {
@@ -1112,7 +1112,7 @@ mod tests {
             let mut record = EngineLog::new(config.clone());
             let mut engine = Engine::new(config).unwrap();
             let window_id = id(&engine);
-            send(
+            send_accepted(
                 &mut record,
                 &mut engine,
                 GameMessage::Wall {
@@ -1289,7 +1289,7 @@ mod tests {
         }))
         .unwrap();
         let window_id = id(&engine);
-        send(
+        send_accepted(
             &mut record,
             &mut engine,
             GameMessage::Wall { window_id, wall },
@@ -1406,10 +1406,10 @@ mod tests {
         let (mut record, mut engine) = opened(rules());
         let choice = pon(&engine);
         let old = id(&engine);
-        answer(&mut record, &mut engine, Seat::SOUTH, choice);
-        answer(&mut record, &mut engine, Seat::WEST, Response::Pass);
+        let _ = answer(&mut record, &mut engine, Seat::SOUTH, choice);
+        let _ = answer(&mut record, &mut engine, Seat::WEST, Response::Pass);
         if matches!(engine.next(), NextStep::Choose { window_id, .. } if window_id == old) {
-            answer(&mut record, &mut engine, Seat::NORTH, Response::Pass);
+            let _ = answer(&mut record, &mut engine, Seat::NORTH, Response::Pass);
         }
         record.validate().unwrap();
         for pass in [false, true] {
@@ -1856,10 +1856,10 @@ mod tests {
         let (mut record, mut engine) = opened(rules());
         let choice = pon(&engine);
         let old = id(&engine);
-        answer(&mut record, &mut engine, Seat::SOUTH, choice);
-        answer(&mut record, &mut engine, Seat::WEST, Response::Pass);
+        let _ = answer(&mut record, &mut engine, Seat::SOUTH, choice);
+        let _ = answer(&mut record, &mut engine, Seat::WEST, Response::Pass);
         if matches!(engine.next(), NextStep::Choose { window_id, .. } if window_id == old) {
-            answer(&mut record, &mut engine, Seat::NORTH, Response::Pass);
+            let _ = answer(&mut record, &mut engine, Seat::NORTH, Response::Pass);
         }
         record.validate().unwrap();
         let mut changed = false;
@@ -1892,7 +1892,7 @@ mod tests {
         let mut record = EngineLog::new(config.clone());
         let mut engine = Engine::new(config.clone()).unwrap();
         let wid = id(&engine);
-        send(
+        send_accepted(
             &mut record,
             &mut engine,
             GameMessage::Wall {
@@ -1944,7 +1944,7 @@ mod tests {
         let mut record = EngineLog::new(config.clone());
         let mut engine = Engine::new(config).unwrap();
         let wid = id(&engine);
-        send(
+        send_accepted(
             &mut record,
             &mut engine,
             GameMessage::Wall {
@@ -1973,11 +1973,11 @@ mod tests {
         // 在未答完的抢北窗口上检验投影与记录校验。
         record.validate().unwrap();
         let south_obs = record.seat_observation(Seat::SOUTH).unwrap();
-        let crate::engine_log::SeatStage::Playing(round) = south_obs.stage else {
+        let crate::trace::SeatStage::Playing(round) = south_obs.stage else {
             unreachable!()
         };
         assert!(
-            matches!(round.phase, crate::engine_log::SeatPhase::KitaResponse { seat: Seat::EAST, tile, .. } if tile == north)
+            matches!(round.phase, crate::trace::SeatPhase::KitaResponse { seat: Seat::EAST, tile, .. } if tile == north)
         );
         assert!(record.seat_observation(Seat::NORTH).is_err());
 

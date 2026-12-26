@@ -1,5 +1,5 @@
 use super::*;
-use crate::algorithm::{shanten, TileCounts, TileMask};
+use crate::algorithm::{try_shanten, TileCounts, TileMask};
 use crate::core::Action;
 use crate::engine::legality::{
     deduplicate_actions, deduplicate_responses, discard_abort, is_tenpai, legal_call_actions,
@@ -36,7 +36,7 @@ impl EventTracker {
     }
 
     /// Computes `seat`'s current shanten (supporting both 13-tile and post-draw 14-tile states),
-    /// or `None` if `seat`'s hand is hidden.
+    /// or `None` if the hand is hidden or its size or tiles are invalid for this mode.
     pub fn shanten(&self, seat: Seat) -> Option<i8> {
         let round = self.round.as_ref()?;
         let player = round.players.get(seat)?;
@@ -52,7 +52,7 @@ impl EventTracker {
                 counts.add(drawn.tile_type())?;
             }
         }
-        Some(shanten(&counts, self.mode().tile_set()))
+        try_shanten(&counts, self.mode().tile_set())
     }
 
     /// Computes `seat`'s effective 13-tile tenpai wait mask under `tenpai_tiles` and mode tile-set rules.

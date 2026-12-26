@@ -1,8 +1,8 @@
 use riichi_mahjong::{
     core::{GameMode, Wall},
     engine::{Engine, GameMessage, NextStep},
-    engine_log::{decode_jsonl, encode_jsonl, EngineLog, LogEntry, MessageId},
     rules::{GameConfig, GameLength},
+    trace::{decode_jsonl, encode_jsonl, EngineLog, LogEntry, MessageId},
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

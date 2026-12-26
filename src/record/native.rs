@@ -6,10 +6,10 @@ use super::{
 use crate::algorithm::HanResult;
 use crate::core::{DiscardKind, GameMode, Meld, Seat, SeatMap, Tile};
 use crate::engine::{AbortReason, EndReason, EndResult, GameChange, GameMessage, PointAccount};
-use crate::engine_log::{
+use crate::rules::{AkaDora, GameConfig};
+use crate::trace::{
     project_change, ArchivedLog, EngineLog, LogEntry, SeatKan, SeatVisibleChange as Change,
 };
-use crate::rules::{AkaDora, GameConfig};
 
 impl TileFace {
     pub(crate) fn physical(tile: Tile, aka: AkaDora) -> Self {
@@ -23,8 +23,7 @@ impl TileFace {
 
 impl ArchivedLog {
     pub fn to_record(&self) -> Result<Record, RecordError> {
-        self.validate()
-            .map_err(|e| RecordError::invalid(e.to_string()))?;
+        self.validate()?;
         let mut record = self.log.to_record()?;
         record.game_id.clone_from(&self.metadata.game_id);
         record.rule_label.clone_from(&self.metadata.title);
@@ -40,8 +39,7 @@ impl ArchivedLog {
 impl EngineLog {
     /// Convert committed messages only. An unprocessed trailing receipt is not a game action.
     pub fn to_record(&self) -> Result<Record, RecordError> {
-        self.validate()
-            .map_err(|e| RecordError::invalid(e.to_string()))?;
+        self.validate()?;
         let mut out = Record::new(self.config.clone());
         out.source = RecordSource::Engine;
         let mut index = 0;

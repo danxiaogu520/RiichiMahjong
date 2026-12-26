@@ -10,7 +10,8 @@ The concealed hand refers to tiles currently held in hand; melds (including clos
 
 | Function | Inputs | Returns |
 |---|---|---|
-| `shanten` | `TileCounts` of a `3n+1` or `3n+2` concealed hand, `TileSet` | `i8`. `-1` indicates a complete hand; `0` indicates tenpai. |
+| `shanten` | `TileCounts` of a `3n+1` or `3n+2` concealed hand, `TileSet` | `i8`. A complete hand returns `-1`, tenpai returns `0` and invalid input returns `i8::MAX`. |
+| `try_shanten` | Same as `shanten` | `Option<i8>`. Empty hands, sizes divisible by three and tiles outside the chosen set return `None`. |
 | `shanten_breakdown` | Same as `shanten` | `Option<ShantenBreakdown>` with independent standard, Chiitoitsu and Kokushi values. Invalid hand sizes and excluded tiles return `None`. |
 | `waits` | `TileCounts` of a `3n+1` concealed hand | `[Option<WaitInfo>; 34]`, listing all wait kinds for each winning tile type. |
 | `ukeire` | `TileCounts` of a `3n+1` concealed hand, `TileSet` | `[bool; 34]`, marking draws that strictly lower shanten (`TileSet::ThreePlayer` never marks `2m..=8m`). |

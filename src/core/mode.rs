@@ -63,19 +63,21 @@ impl GameMode {
     }
 
     /// Lists all other seats in turn order starting after `source` (3 seats in 4-player, 2 in 3-player).
+    /// Panics for an inactive source. See [`Self::try_opponents_in_order`].
     pub const fn opponents_in_order(self, source: Seat) -> OpponentSeats {
-        debug_assert!(self.contains_seat(source));
-        match self {
-            Self::FourPlayer => {
-                let first = source.next_in(self);
-                let second = first.next_in(self);
-                OpponentSeats::Three([first, second, second.next_in(self)])
-            }
-            Self::ThreePlayer => {
-                let first = source.next_in(self);
-                OpponentSeats::Two([first, first.next_in(self)])
-            }
-        }
+        self.try_opponents_in_order(source).expect("inactive seat")
+    }
+
+    /// Other seats in turn order, or `None` if the source is inactive.
+    pub const fn try_opponents_in_order(self, source: Seat) -> Option<OpponentSeats> {
+        let Some(first) = source.try_next_in(self) else {
+            return None;
+        };
+        let second = first.next_in(self);
+        Some(match self {
+            Self::FourPlayer => OpponentSeats::Three([first, second, second.next_in(self)]),
+            Self::ThreePlayer => OpponentSeats::Two([first, second]),
+        })
     }
 }
 

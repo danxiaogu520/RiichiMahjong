@@ -112,7 +112,7 @@ impl<'a> RoundIndex<'a> {
 mod tests {
     use super::*;
     use crate::engine::GameMessage;
-    use crate::engine_log::test_support::*;
+    use crate::trace::test_support::*;
 
     #[test]
     fn adjacent_boundaries_in_one_batch_and_an_open_round() {
@@ -121,7 +121,7 @@ mod tests {
         let (mut record, mut engine) = opened(config);
         resolve_first(&mut record, &mut engine, false, true, false);
         let window_id = id(&engine);
-        send(
+        send_accepted(
             &mut record,
             &mut engine,
             GameMessage::Wall {

@@ -32,7 +32,15 @@ jobs:
           key: semver-checks-${{ runner.os }}-${{ runner.arch }}-0.52.0
       - if: steps.semver.outputs.cache-hit != 'true'
         run: cargo +stable install cargo-semver-checks --locked --version 0.52.0
-      - name: Check 0.2.x compatibility
+      - name: Check public API beyond the planned 0.3 changes
         run: |
-          cargo +stable semver-checks --baseline-rev v0.2.0 --release-type patch --only-explicit-features
-          cargo +stable semver-checks --baseline-rev v0.2.0 --release-type patch --all-features
+          # Keep checking the contents of trace and every other module until v0.3.0 is tagged.
+          baseline="$(mktemp -d)"
+          git archive v0.2.0 | tar -x -C "$baseline"
+          mv "$baseline/src/engine_log" "$baseline/src/trace"
+          find "$baseline/src" -name '*.rs' -exec sed -i 's/\bengine_log\b/trace/g' {} +
+          # Allow new variants only on the two newly extensible record errors.
+          sed -i '/^pub enum RecordError {/i #[non_exhaustive]' "$baseline/src/record/replay.rs"
+          sed -i '/^pub enum VerificationError {/i #[non_exhaustive]' "$baseline/src/record/audit.rs"
+          cargo +stable semver-checks --baseline-root "$baseline" --release-type patch --only-explicit-features
+          cargo +stable semver-checks --baseline-root "$baseline" --release-type patch --all-features

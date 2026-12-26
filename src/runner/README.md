@@ -11,11 +11,17 @@
 | Upper-layer server | Rooms, connections, authentication and seat authorization, turn timers and timeout policies, bots, wall shuffling, settlement display pauses, and concrete file or database backends. Timeouts and bot decisions are translated into explicit `GameMessage`s. |
 | `runner` | Per-match message queue, two-phase durability, submission receipts, startup and recovery, trusted control plane, and single-seat queries and subscriptions. |
 | `engine` | Legal options, first-legal-response locking, early window closing, multi-seat arbitration, phase transitions, and settlement. |
-| `engine_log` | Engine log types for messages and changes, codecs, validation, replay verification, round indexing, and single-seat projection. |
+| `trace` | Engine log types for messages and changes, codecs, validation, replay verification, round indexing, and single-seat projection. |
 
 Internally, the single-match queue is driven by bounded Tokio channels. Externally, `runner` exposes ordinary `async` methods; match data, storage traits (`LogStore` / `LogWriter`), and public handles do not expose Tokio channel types.
 
 ## 2. Public API
+
+Call `RunnerConfig::validate()` before starting Tokio to check both queue
+capacities and the storage attempt count. Each capacity must be between
+1 and `tokio::sync::Semaphore::MAX_PERMITS` inclusive. Storage requires
+at least one attempt. Both `Runner::start_with_config` and
+`Runner::recover_with_config` repeat this check before accessing the store.
 
 ```rust
 impl RunnerHandle {
