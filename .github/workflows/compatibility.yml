@@ -39,6 +39,8 @@ jobs:
           git archive v0.2.0 | tar -x -C "$baseline"
           mv "$baseline/src/engine_log" "$baseline/src/trace"
           find "$baseline/src" -name '*.rs' -exec sed -i 's/\bengine_log\b/trace/g' {} +
+          # Account for the new warning on ignored step results.
+          sed -i '/^pub struct StepResult {/i #[must_use]' "$baseline/src/engine/state.rs"
           # Allow new variants only on the two newly extensible record errors.
           sed -i '/^pub enum RecordError {/i #[non_exhaustive]' "$baseline/src/record/replay.rs"
           sed -i '/^pub enum VerificationError {/i #[non_exhaustive]' "$baseline/src/record/audit.rs"

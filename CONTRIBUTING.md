@@ -62,8 +62,9 @@ through the rest of the series. Schedule removals for a later minor release
 with explicit migration notes.
 
 Until v0.3.0 is tagged, CI compares both the minimal core and all features
-against a temporary v0.2.0 baseline with the module rename applied and
-`RecordError` and `VerificationError` marked non-exhaustive.
+against a temporary v0.2.0 baseline with the module rename applied,
+`StepResult` marked `#[must_use]`, and `RecordError` and `VerificationError`
+marked non-exhaustive.
 After release, switch the baseline to the unmodified v0.3.0 tag.
 The automated Rust API check complements review of changes made since that
 release. Check saved Record and EngineLog data, replay formats and protocols
