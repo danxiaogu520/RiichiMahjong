@@ -5,7 +5,12 @@ use crate::engine::GameChange;
 impl EventTracker {
     /// Applies an omniscient [`GameChange`] emitted by [`crate::engine::Engine`].
     pub fn apply_game_change(&mut self, change: &GameChange) -> Result<(), TrackerError> {
-        self.track_event(|tracker| tracker.consume_game_change(change))
+        let apply = |tracker: &mut Self| tracker.consume_game_change(change);
+        match change {
+            GameChange::TileDrawn { .. } => self.track_draw(apply),
+            GameChange::TileDiscarded { seat, .. } => self.track_discard(*seat, apply),
+            _ => self.track_event(apply),
+        }
     }
 
     fn consume_game_change(&mut self, change: &GameChange) -> Result<(), TrackerError> {
@@ -66,7 +71,7 @@ impl EventTracker {
                 seat,
                 discard_index,
                 discard,
-            } => self.apply_tile_discarded(*seat, *discard_index, discard),
+            } => self.apply_tile_discarded(*seat, *discard_index, discard, false),
             GameChange::RiichiEstablished {
                 seat,
                 kind,

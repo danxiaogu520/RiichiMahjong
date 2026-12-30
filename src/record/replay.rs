@@ -116,26 +116,58 @@ impl Record {
     /// Produce a standalone, restricted record. Never pass a full record to a live bot.
     pub fn project(&self, seat: Seat) -> Result<Self, RecordError> {
         self.check_seat(seat)?;
-        let mut out = self.clone();
-        out.observer = Some(seat);
-        out.walls.clear();
-        out.events.retain_mut(|event| {
-            match event {
-                Event::RoundStarted { hands, .. } => {
-                    for (s, hand) in hands.iter_mut() {
-                        if s != seat {
-                            hand.fill(None);
+        let mut events = Vec::with_capacity(self.events.len());
+        for event in &self.events {
+            match *event {
+                Event::ResponseSubmitted { seat: actor }
+                | Event::FuritenChanged { seat: actor, .. }
+                    if actor != seat =>
+                {
+                    continue
+                }
+                Event::Draw { seat: actor, tile } => events.push(Event::Draw {
+                    seat: actor,
+                    tile: if actor == seat { tile } else { None },
+                }),
+                Event::Discard {
+                    seat,
+                    tile,
+                    tsumogiri,
+                } => {
+                    events.push(Event::Discard {
+                        seat,
+                        tile,
+                        tsumogiri,
+                    });
+                }
+                _ => {
+                    let mut projected = event.clone();
+                    if let Event::RoundStarted { hands, .. } = &mut projected {
+                        for (s, hand) in hands.iter_mut() {
+                            if s != seat {
+                                hand.fill(None);
+                            }
                         }
                     }
+                    events.push(projected);
                 }
-                Event::Draw { seat: actor, tile } if *actor != seat => *tile = None,
-                Event::ResponseSubmitted { seat: actor }
-                | Event::FuritenChanged { seat: actor, .. } => return *actor == seat,
-                _ => {}
             }
-            true
-        });
-        Ok(out)
+        }
+        // A native record can contain every wall position for every round.
+        // Leave the evidence out when constructing the restricted record.
+        Ok(Self {
+            config: self.config.clone(),
+            inferred_rules: self.inferred_rules,
+            observer: Some(seat),
+            result: self.result.clone(),
+            source: self.source,
+            rule_label: self.rule_label.clone(),
+            game_id: self.game_id.clone(),
+            players: self.players.clone(),
+            settlements: self.settlements.clone(),
+            events,
+            walls: Default::default(),
+        })
     }
     pub fn view_for(&self, seat: Seat) -> Result<PlayerView, RecordError> {
         self.view_at(self.len(), seat)

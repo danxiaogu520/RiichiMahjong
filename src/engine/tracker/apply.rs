@@ -18,13 +18,19 @@ pub(super) struct RoundStart {
     pub turn: TrackedTurn,
 }
 
+impl TrackedPlayer {
+    fn end_ippatsu(&mut self) {
+        if let RiichiState::Active { ippatsu, .. } = &mut self.riichi {
+            *ippatsu = false;
+        }
+    }
+}
+
 impl TrackedRound {
     fn interrupt_opening(&mut self) {
         self.opening_uninterrupted = false;
         for player in self.players.values_mut() {
-            if let RiichiState::Active { ippatsu, .. } = &mut player.riichi {
-                *ippatsu = false;
-            }
+            player.end_ippatsu();
         }
     }
 
@@ -46,8 +52,8 @@ impl TrackedRound {
 }
 
 impl EventTracker {
-    // An adapter can update several players and reserve tile copies before a
-    // later check fails. Roll back the whole event at the shared entry point.
+    // Calls, kan and settlement can change several players before a later
+    // check fails. Keep the whole snapshot for these less frequent events.
     pub(super) fn track_event(
         &mut self,
         apply: impl FnOnce(&mut Self) -> Result<(), TrackerError>,
@@ -55,6 +61,74 @@ impl EventTracker {
         let previous = self.clone();
         if let Err(error) = apply(self) {
             *self = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    // Before apply_tile_drawn finishes checking the wall, an adapter can
+    // reserve a copy and infer missed wins. The draw itself is infallible
+    // once it starts decrementing the wall counters.
+    pub(super) fn track_draw(
+        &mut self,
+        apply: impl FnOnce(&mut Self) -> Result<(), TrackerError>,
+    ) -> Result<(), TrackerError> {
+        let pool = self.tile_pool.clone();
+        let furiten = self
+            .round
+            .as_ref()
+            .map(|round| SeatMap::from_fn(self.mode(), |seat| round.players[seat].furiten));
+        if let Err(error) = apply(self) {
+            self.tile_pool = pool;
+            if let (Some(round), Some(states)) = (&mut self.round, furiten) {
+                for (seat, player) in round.players.iter_mut() {
+                    player.furiten = states[seat];
+                }
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    // Discards::push is the last fallible step. Until then only the actor's
+    // concealed tiles and furiten, the declaration and the pool can change.
+    // In particular, never copy a growing river for each discard.
+    pub(super) fn track_discard(
+        &mut self,
+        seat: Seat,
+        apply: impl FnOnce(&mut Self) -> Result<(), TrackerError>,
+    ) -> Result<(), TrackerError> {
+        let Some(round) = &self.round else {
+            return self.track_event(apply);
+        };
+        let player = round
+            .players
+            .get(seat)
+            .ok_or(TrackerError::InvalidSeat(seat))?;
+        let pool = self.tile_pool.clone();
+        let pending = round.pending_riichi_declaration;
+        // A Hand contains distinct physical tiles. Save its small slice on
+        // the stack and allocate a replacement only when rolling back.
+        let mut saved_hand =
+            [Tile::from_id(0).expect("first tile"); TileSet::FourPlayer.tile_count()];
+        let hand_len = player.hand.as_ref().map(|hand| {
+            saved_hand[..hand.len()].copy_from_slice(hand.tiles());
+            hand.len()
+        });
+        let partial = player.partial.clone();
+        let count = player.concealed_count;
+        let furiten = player.furiten;
+        if let Err(error) = apply(self) {
+            self.tile_pool = pool;
+            let round = self.round.as_mut().expect("discard keeps the round active");
+            round.pending_riichi_declaration = pending;
+            let player = &mut round.players[seat];
+            player.hand = hand_len.map(|len| {
+                Hand::new(saved_hand[..len].to_vec()).expect("snapshot of a validated hand")
+            });
+            player.partial = partial;
+            player.concealed_count = count;
+            player.furiten = furiten;
             return Err(error);
         }
         Ok(())
@@ -232,6 +306,7 @@ impl EventTracker {
         seat: Seat,
         discard_index: usize,
         discard: &Discard,
+        observed: bool,
     ) -> Result<(), TrackerError> {
         if !self.mode().contains_seat(seat) {
             return Err(TrackerError::InvalidSeat(seat));
@@ -301,15 +376,37 @@ impl EventTracker {
             .concealed_count
             .checked_sub(1)
             .ok_or_else(|| TrackerError::InconsistentState("concealed count underflow".into()))?;
+        // Validate a newly complete observed hand before committing the
+        // discard. The furiten update still uses the pre-recovery hand.
+        let recovered = if observed
+            && player.hand.is_none()
+            && !player.partial.is_empty()
+            && player.concealed_count == player.partial.len()
+        {
+            Some(
+                Hand::new(std::mem::take(&mut player.partial))
+                    .map_err(|e| TrackerError::InconsistentState(e.to_string()))?,
+            )
+        } else {
+            None
+        };
         player
             .discards
-            .push(discard.to_owned())
+            .push(*discard)
             .map_err(|e| TrackerError::InconsistentState(e.to_string()))?;
 
+        // Commit point for track_discard. Nothing below can return an error.
         if clear_on_discard {
             player.furiten.temporary = false;
         }
         recompute_discard_furiten(player, policy, tile_set);
+        if let Some(hand) = recovered {
+            player.hand = Some(hand);
+        }
+        if observed {
+            // Native and projected feeds send a separate IppatsuEnded event.
+            player.end_ippatsu();
+        }
         round.submitted = SeatMap::filled(round.players.mode(), false);
         round.locks = SeatMap::from_fn(round.players.mode(), |_| None);
         round.turn = TrackedTurn::OfferedDiscard {
@@ -347,9 +444,7 @@ impl EventTracker {
     pub(super) fn apply_ippatsu_ended(&mut self, seat: Seat) -> Result<(), TrackerError> {
         let round = self.round.as_mut().ok_or(TrackerError::NoActiveRound)?;
         if let Some(player) = round.players.get_mut(seat) {
-            if let RiichiState::Active { ippatsu, .. } = &mut player.riichi {
-                *ippatsu = false;
-            }
+            player.end_ippatsu();
         }
         Ok(())
     }

@@ -46,10 +46,22 @@ fn seat_tracker_matches_engine_options_and_shanten_without_a_wall() {
             ChoiceOptions::Actions(opts) => {
                 let tracked = omni.legal_actions(seat).expect("omni legal actions");
                 assert_eq!(tracked, opts);
+                for tile in GameMode::FourPlayer.tile_set().tiles() {
+                    assert_eq!(
+                        omni.matches_discard(seat, false, |t| t == tile),
+                        Some(opts.contains(&Action::Discard(tile)))
+                    );
+                    assert_eq!(
+                        omni.matches_discard(seat, true, |t| t == tile),
+                        Some(opts.contains(&Action::Riichi(tile)))
+                    );
+                }
                 if seat == Seat::SOUTH {
                     assert_eq!(south_client.legal_actions(Seat::SOUTH).unwrap(), opts);
                     assert!(south_client.shanten(Seat::SOUTH).is_some());
                     assert!(south_client.shanten(Seat::EAST).is_none());
+                } else {
+                    assert_eq!(south_client.matches_discard(seat, false, |_| true), None);
                 }
                 let discard = opts
                     .iter()
@@ -83,6 +95,117 @@ fn seat_tracker_matches_engine_options_and_shanten_without_a_wall() {
     for kind in TileType::all() {
         assert!(south_client.remaining_invisible(kind).unwrap() <= 4);
     }
+}
+
+#[test]
+fn rejected_draw_restores_reserved_copy_and_missed_ron() {
+    let mode = GameMode::FourPlayer;
+    let mut tracker = EventTracker::new(GameConfig::tenhou(mode, GameLength::Tonpuu)).unwrap();
+    let waiting: Hand = "123m456p789s123s1z".parse().unwrap();
+    let mut hands = SeatMap::from_fn(mode, |_| Hand::default());
+    hands[Seat::SOUTH] = waiting;
+    tracker
+        .apply_game_change(&crate::engine::GameChange::RoundStarted {
+            round_wind: TileType::EAST,
+            kyoku: 1,
+            honba: 0,
+            points: SeatMap::filled(mode, 25000),
+            riichi_sticks: RiichiSticks::ZERO,
+            initial_hands: hands,
+            initial_dora_indicator: TileType::WEST.with_copy(0).unwrap(),
+        })
+        .unwrap();
+    let face = |kind| TileFace {
+        kind,
+        copy: None,
+        red: false,
+    };
+    tracker
+        .apply_observation(&Event::Draw {
+            seat: Seat::EAST,
+            tile: Some(face(TileType::EAST)),
+        })
+        .unwrap();
+    tracker
+        .apply_observation(&Event::Discard {
+            seat: Seat::EAST,
+            tile: face(TileType::EAST),
+            tsumogiri: Some(true),
+        })
+        .unwrap();
+    let draw = Event::Draw {
+        seat: Seat::WEST,
+        tile: Some(face(TileType::NORTH)),
+    };
+    tracker.round.as_mut().unwrap().live_remaining = 0;
+    let before = tracker.clone();
+    assert!(matches!(
+        tracker.apply_observation(&draw),
+        Err(TrackerError::InconsistentState(_))
+    ));
+    assert_eq!(tracker, before);
+    tracker.round.as_mut().unwrap().live_remaining = 1;
+    tracker.apply_observation(&draw).unwrap();
+    assert!(
+        tracker.round().unwrap().players[Seat::SOUTH]
+            .furiten
+            .temporary
+    );
+    assert_eq!(tracker.remaining_invisible(TileType::NORTH), Some(3));
+}
+
+#[test]
+fn rejected_discard_restores_hand_and_pending_riichi_for_both_feeds() {
+    use crate::core::{Discard, DiscardKind, MeldRef};
+    use crate::engine::GameChange;
+    let mode = GameMode::ThreePlayer;
+    let seat = Seat::EAST;
+    let mut hands = SeatMap::from_fn(mode, |_| Hand::default());
+    hands[seat] = "111m999m123p456s4z".parse().unwrap();
+    let tile = hands[seat].tiles()[0];
+    let mut tracker =
+        EventTracker::for_seat(GameConfig::tenhou(mode, GameLength::Tonpuu), seat).unwrap();
+    for change in [
+        GameChange::RoundStarted {
+            round_wind: TileType::EAST,
+            kyoku: 1,
+            honba: 0,
+            points: SeatMap::filled(mode, 35000),
+            riichi_sticks: RiichiSticks::ZERO,
+            initial_hands: hands,
+            initial_dora_indicator: TileType::WEST.with_copy(0).unwrap(),
+        },
+        GameChange::TileDrawn {
+            seat,
+            tile: TileType::EAST.with_copy(0).unwrap(),
+            rinshan: false,
+        },
+        GameChange::RiichiDeclared {
+            seat,
+            declaration: 0,
+        },
+    ] {
+        tracker.apply_game_change(&change).unwrap();
+    }
+    let invalid = GameChange::TileDiscarded {
+        seat,
+        discard_index: 0,
+        discard: Discard {
+            tile,
+            kind: DiscardKind::Tedashi,
+            // Rejected by the river after the hand and declaration were updated.
+            called_by: Some(MeldRef {
+                seat: Seat::SOUTH,
+                meld_index: 4,
+            }),
+        },
+    };
+    let before = tracker.clone();
+    assert!(tracker.apply_game_change(&invalid).is_err());
+    assert_eq!(tracker, before);
+    let projected = project_changes(&[invalid], seat);
+    assert!(tracker.apply_visible_change(&projected[0]).is_err());
+    assert_eq!(tracker, before);
 }
 
 #[test]
