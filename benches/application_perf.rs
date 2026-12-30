@@ -6,6 +6,7 @@ use riichi_mahjong::{
     import,
     rules::{GameConfig, GameLength},
     runner::{MemoryLogStore, Runner},
+    trace::{decode_jsonl, decode_line, encode_jsonl, LogEntry, LogLine},
 };
 use std::{
     hint::black_box,
@@ -82,6 +83,22 @@ fn replays() {
             }
             tracker.view_for(seat).unwrap()
         });
+        if source == "tenhou_json" {
+            measure("stream_tenhou_json_views", 1, || {
+                let mut tracker = EventTracker::for_seat(game.config.clone(), seat).unwrap();
+                let mut view = None;
+                for event in &game.events {
+                    // Keep the previous view until its replacement is ready.
+                    tracker.apply_observation(event).unwrap();
+                    view = Some(black_box(tracker.view_for(seat).unwrap()));
+                }
+                view
+            });
+            measure("export_mjai_jsonl", 1, || game.to_mjai_jsonl().unwrap());
+            measure("export_mjai_seat", 1, || {
+                game.seat_mjai_events(seat).unwrap()
+            });
+        }
         for (position, count) in [
             ("start", 2),
             ("middle", game.len() / 2),
@@ -104,6 +121,17 @@ fn matches_and_decisions() {
         measure(&format!("match_{label}"), mode.player_count(), || {
             evaluate(&config, 42, 1, |_, view| TsumogiriBot.choose(view)).unwrap()
         });
+        measure(
+            &format!("efficiency_match_{label}"),
+            mode.player_count(),
+            || evaluate(&config, 42, 1, |_, view| EfficiencyBot.choose(view)).unwrap(),
+        );
+        let bot = StrategyBot::default();
+        measure(
+            &format!("strategy_match_{label}"),
+            mode.player_count(),
+            || evaluate(&config, 42, 1, |_, view| bot.choose(view)).unwrap(),
+        );
     }
 
     let mode = GameMode::FourPlayer;
@@ -166,6 +194,57 @@ fn matches_and_decisions() {
                 .await
                 .unwrap();
         })
+    });
+    recorded_match(&runtime);
+}
+
+fn recorded_match(runtime: &tokio::runtime::Runtime) {
+    let mut lines = include_str!("fixtures/kan-riichi-pon.jsonl")
+        .lines()
+        .map(|line| decode_line(line).unwrap());
+    let Some(LogLine::Header { config }) = lines.next() else {
+        panic!("expected fixture header")
+    };
+    let messages: Vec<_> = lines
+        .map(|line| match line {
+            LogLine::Event(LogEntry::MessageReceived { message, .. }) => message,
+            _ => panic!("expected fixture receipt"),
+        })
+        .collect();
+    let run = || {
+        runtime.block_on(async {
+            let store = MemoryLogStore::new();
+            let runner = Runner::start(config.clone(), store.clone()).await.unwrap();
+            let handle = runner.handle();
+            for message in &messages {
+                handle.submit(message.clone()).await.unwrap();
+            }
+            runner.shutdown().await.unwrap();
+            store
+        })
+    };
+    let store = run();
+    let bytes = store.snapshot().unwrap().bytes;
+    let log = decode_jsonl(&bytes).unwrap();
+    log.validate_complete().unwrap();
+    assert_eq!(encode_jsonl(&log).unwrap().as_bytes(), bytes.as_slice());
+    let record = log.to_record().unwrap();
+    measure("runner_submit_match", 1, run);
+    measure("runner_recover_match", 1, || {
+        runtime.block_on(async {
+            let runner = Runner::recover(store.clone()).await.unwrap();
+            runner.shutdown().await.unwrap();
+        })
+    });
+    measure("engine_log_encode", 1, || encode_jsonl(&log).unwrap());
+    measure("engine_log_decode", 1, || decode_jsonl(&bytes).unwrap());
+    measure("engine_log_validate", 1, || log.validate().unwrap());
+    measure("engine_log_history", 1, || {
+        log.seat_history(Seat::EAST).unwrap()
+    });
+    measure("engine_log_record", 1, || log.to_record().unwrap());
+    measure("project_engine_record", 1, || {
+        record.project(Seat::EAST).unwrap()
     });
 }
 
