@@ -157,33 +157,44 @@ pub fn encode_line(line: &LogLine) -> Result<String, LogError> {
     Ok(encoded)
 }
 
-fn decode_at(bytes: &[u8], line: usize) -> Result<LogLine, LogError> {
-    let err = |e: serde_json::Error| LogError::Jsonl {
-        line,
-        detail: e.to_string(),
-    };
-    let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
-    if bytes.contains(&b'\n') {
-        return Err(LogError::Jsonl {
+#[cfg(feature = "runner")]
+pub(crate) fn encode_line_into(line: &LogLine, bytes: &mut Vec<u8>) -> Result<(), LogError> {
+    bytes.clear();
+    serde_json::to_writer(&mut *bytes, line).map_err(json_error)?;
+    bytes.push(b'\n');
+    Ok(())
+}
+
+fn line_error(bytes: &[u8], line: usize, error: serde_json::Error) -> LogError {
+    let version = serde_json::from_slice::<HeaderVersion>(bytes)
+        .ok()
+        .map(|v| v.header);
+    version_error(
+        version,
+        LogError::Jsonl {
             line,
-            detail: "expected exactly one line".into(),
-        });
-    }
-    serde_json::from_slice(bytes).map_err(|e| {
-        let version = serde_json::from_slice::<HeaderVersion>(bytes)
-            .ok()
-            .map(|v| v.header);
-        version_error(version, err(e))
-    })
+            detail: error.to_string(),
+        },
+    )
 }
 
 pub fn decode_line(bytes: impl AsRef<[u8]>) -> Result<LogLine, LogError> {
-    decode_at(bytes.as_ref(), 1)
+    let bytes = bytes.as_ref();
+    let line = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    if line.contains(&b'\n') {
+        return Err(LogError::Jsonl {
+            line: 1,
+            detail: "expected exactly one line".into(),
+        });
+    }
+    serde_json::from_slice(line).map_err(|e| line_error(line, 1, e))
 }
 
 pub fn encode_jsonl(record: &EngineLog) -> Result<String, LogError> {
     record.validate()?;
-    let mut bytes = Vec::new();
+    // Allow about 256 bytes per receipt or result without reserving
+    // the entire output up front for exceptionally long games.
+    let mut bytes = Vec::with_capacity(record.events.len().min(4096) * 256);
     let header = BorrowedLine::Header {
         format_version: LOG_FORMAT_VERSION,
         config: &record.config,
@@ -302,12 +313,55 @@ fn unfinished_wire_integer(prefix: &[u8]) -> bool {
 }
 
 fn read_lines(bytes: &[u8], recover: bool) -> Result<RecoveredJsonl, LogError> {
+    let decoded = parse_lines(bytes, recover)?;
+    decoded.log.validate()?;
+    Ok(decoded)
+}
+
+#[cfg(feature = "runner")]
+pub(crate) fn decode_and_replay(
+    bytes: &[u8],
+    recover: bool,
+) -> Result<(RecoveredJsonl, super::ReplayOutcome), LogError> {
+    let decoded = parse_lines(bytes, recover)?;
+    // verify_replay audits the same batches as validate. On a mismatch
+    // keep the original precedence of structural errors over replay errors.
+    let replay = decoded.log.verify_replay().or_else(|error| {
+        decoded.log.validate()?;
+        Err(error)
+    })?;
+    Ok((decoded, replay))
+}
+
+fn parse_lines(bytes: &[u8], recover: bool) -> Result<RecoveredJsonl, LogError> {
+    // Validate all field names and string values once. If a byte sequence is
+    // damaged, let serde diagnose its line and the recovery code inspect it.
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        let lines = text.split_inclusive('\n').map(|raw| {
+            let line = raw.strip_suffix('\n').unwrap_or(raw);
+            (raw.as_bytes(), serde_json::from_str(line))
+        });
+        collect_lines(bytes.len(), recover, lines)
+    } else {
+        let lines = bytes.split_inclusive(|&b| b == b'\n').map(|raw| {
+            let line = raw.strip_suffix(b"\n").unwrap_or(raw);
+            (raw, serde_json::from_slice(line))
+        });
+        collect_lines(bytes.len(), recover, lines)
+    }
+}
+
+fn collect_lines<'a>(
+    size: usize,
+    recover: bool,
+    lines: impl Iterator<Item = (&'a [u8], serde_json::Result<LogLine>)>,
+) -> Result<RecoveredJsonl, LogError> {
     let mut record: Option<EngineLog> = None;
     let mut valid_bytes = 0;
-    for (i, raw) in bytes.split_inclusive(|&b| b == b'\n').enumerate() {
+    for (i, (raw, parsed)) in lines.enumerate() {
         let line = i + 1;
-        let last = valid_bytes + raw.len() == bytes.len();
-        let decoded = match decode_at(raw, line) {
+        let last = valid_bytes + raw.len() == size;
+        let decoded = match parsed.map_err(|e| line_error(raw, line, e)) {
             Ok(value) => value,
             Err(LogError::Jsonl { .. })
                 if recover
@@ -324,7 +378,12 @@ fn read_lines(bytes: &[u8], recover: bool) -> Result<RecoveredJsonl, LogError> {
             Err(error) => return Err(error),
         };
         match decoded {
-            LogLine::Header { config } if record.is_none() => record = Some(EngineLog::new(config)),
+            LogLine::Header { config } if record.is_none() => {
+                let mut log = EngineLog::new(config);
+                let remaining = size - raw.len();
+                log.events.reserve((remaining / 192).min(4096));
+                record = Some(log);
+            }
             LogLine::Header { .. } => return Err(LogError::DuplicateHeader { line }),
             LogLine::Event(event) => {
                 record
@@ -337,11 +396,10 @@ fn read_lines(bytes: &[u8], recover: bool) -> Result<RecoveredJsonl, LogError> {
         valid_bytes += raw.len();
     }
     let record = record.ok_or(LogError::MissingHeader)?;
-    record.validate()?;
     Ok(RecoveredJsonl {
         log: record,
         valid_bytes,
-        discarded_bytes: bytes.len() - valid_bytes,
+        discarded_bytes: size - valid_bytes,
     })
 }
 
@@ -414,6 +472,64 @@ mod tests {
         for line in lines.lines() {
             let typed = decode_line(line).unwrap();
             assert_eq!(encode_line(&typed).unwrap(), format!("{line}\n"));
+        }
+    }
+
+    #[cfg(feature = "runner")]
+    #[test]
+    fn runner_replay_preserves_tail_recovery_and_error_precedence() {
+        let mut record = complete(false, true, true);
+        let valid = encode_jsonl(&record).unwrap();
+        let torn = format!("{valid}{{\"event\":{{");
+        for input in [&valid, &torn] {
+            for recover in [false, true] {
+                let expected = read_lines(input.as_bytes(), recover).and_then(|decoded| {
+                    let replay = decoded.log.verify_replay()?;
+                    Ok((decoded, replay))
+                });
+                assert_eq!(decode_and_replay(input.as_bytes(), recover), expected);
+            }
+        }
+
+        // An accepted wall with no changes fails both checks. The normal
+        // decoder reports the structural error before comparing the replay.
+        let LogEntry::MessageProcessed { changes, .. } = &mut record.events[1] else {
+            unreachable!()
+        };
+        changes.clear();
+        let structural = record.validate().unwrap_err();
+        assert!(matches!(
+            record.verify_replay(),
+            Err(LogError::ReplayMismatch { .. })
+        ));
+        let mut invalid = encode_jsonl(&EngineLog::new(record.config)).unwrap();
+        for event in record.events {
+            invalid.push_str(&encode_line(&LogLine::Event(event)).unwrap());
+        }
+        for recover in [false, true] {
+            assert_eq!(
+                decode_and_replay(invalid.as_bytes(), recover).unwrap_err(),
+                structural
+            );
+        }
+    }
+
+    #[test]
+    fn single_line_decoder_rejects_extra_lines_even_when_they_are_empty() {
+        let header = encode_jsonl(&EngineLog::new(rules())).unwrap();
+        assert!(decode_line(&header).is_ok());
+        for input in [
+            format!("{header}\n"),
+            format!("\n{header}"),
+            format!("{header}{header}"),
+        ] {
+            assert_eq!(
+                decode_line(input),
+                Err(LogError::Jsonl {
+                    line: 1,
+                    detail: "expected exactly one line".into(),
+                })
+            );
         }
     }
 
