@@ -1,18 +1,14 @@
 use super::{defense, value};
-use crate::algorithm::{DrawAnalysis, TileCounts};
+use crate::algorithm::{DiscardAnalysis, DrawAnalysis, TileCounts};
 use crate::core::{Action, Hand, Meld, Melds, Response, Tile, TileType};
 use crate::engine::{forbidden_after_call, PlayerView, VisibleTurn};
 use std::cmp::Reverse;
 
-fn shape(v: &PlayerView, hand: &Hand) -> Option<(i8, u16)> {
-    let d = DrawAnalysis::new(&TileCounts::from_hand(hand)?, v.config.mode.tile_set())?;
-    Some((
-        d.shanten(),
-        d.remaining_ukeire_count(&v.remaining_invisible()?),
-    ))
+fn shape(v: &PlayerView, hand: &Hand) -> Option<DrawAnalysis> {
+    DrawAnalysis::new(&TileCounts::from_hand(hand)?, v.config.mode.tile_set())
 }
 
-fn yaku_path(v: &PlayerView, hand: &Hand, melds: &Melds) -> bool {
+fn yaku_path(v: &PlayerView, hand: &TileCounts, melds: &Melds) -> bool {
     let Some(r) = &v.round else {
         return false;
     };
@@ -24,21 +20,21 @@ fn yaku_path(v: &PlayerView, hand: &Hand, melds: &Melds) -> bool {
         .as_slice()
         .iter()
         .any(|m| value(m.started_by().tile_type()))
-        || hand.tiles().iter().any(|t| {
-            value(t.tile_type())
-                && hand
-                    .tiles()
-                    .iter()
-                    .filter(|other| other.tile_type() == t.tile_type())
-                    .count()
-                    >= 3
-        })
+        || [
+            wind,
+            r.round_wind,
+            TileType::HAKU,
+            TileType::HATSU,
+            TileType::CHUN,
+        ]
+        .iter()
+        .any(|&kind| hand.get(kind) >= 3)
         || (v.config.agari.open_tanyao
-            && hand
-                .tiles()
+            && TileType::all().all(|kind| kind.is_simple() || hand.get(kind) == 0)
+            && melds
+                .as_slice()
                 .iter()
-                .copied()
-                .chain(melds.as_slice().iter().flat_map(Meld::all_tiles))
+                .flat_map(Meld::all_tiles)
                 .all(|t| t.tile_type().is_simple()))
 }
 
@@ -57,8 +53,11 @@ pub(super) fn response(v: &PlayerView, options: &[Response]) -> Option<Response>
     }
     let called = r.players.get(seat)?.discards.as_slice().get(index)?.tile;
     let original = r.hand.as_ref()?;
-    let (before, outs) = shape(v, original)?;
-    let unseen = v.unseen_tiles()?;
+    let baseline = shape(v, original)?;
+    let before = baseline.shanten();
+    let visible = v.visible_set()?;
+    let tile_set = v.config.mode.tile_set();
+    let unseen = visible.remaining(tile_set);
     let mut best = None;
     for option in options {
         let (meld, spent): (Meld, &[Tile]) = match option {
@@ -75,35 +74,53 @@ pub(super) fn response(v: &PlayerView, options: &[Response]) -> Option<Response>
         let kan = meld.is_kan();
         melds.push(meld).ok()?;
         let forbidden = forbidden_after_call(v.config.play.kuikae, called, option);
-        // Open kan proceeds directly to the replacement draw.
-        let cuts = if kan {
-            vec![None]
+        // A chi or pon must lower shanten. Even the best discard cannot
+        // improve on the distance of the hand before the discard.
+        let discards = if kan {
+            None
         } else {
-            hand.tiles()
-                .iter()
-                .copied()
-                .filter(|t| !forbidden.contains(&t.tile_type()))
-                .map(Some)
-                .collect()
-        };
-        for cut in cuts {
-            let mut after = hand.clone();
-            if let Some(t) = cut {
-                after.remove(t).ok()?;
+            let analysis = DiscardAnalysis::new(&TileCounts::from_hand(&hand)?, tile_set)?;
+            if analysis.shanten() >= before {
+                continue;
             }
-            let (distance, width) = shape(v, &after)?;
-            if width == 0 || distance > before || (distance == before && (!kan || width < outs)) {
+            Some(analysis)
+        };
+        // Open kan proceeds directly to the replacement draw.
+        let cuts = hand
+            .tiles()
+            .iter()
+            .copied()
+            .filter(|t| !kan && !forbidden.contains(&t.tile_type()))
+            .map(Some)
+            .chain(kan.then_some(None));
+        for cut in cuts {
+            let child = match cut {
+                Some(t) => discards.as_ref()?.after_discard(t.tile_type())?,
+                None => shape(v, &hand)?,
+            };
+            let distance = child.shanten();
+            if distance > before || (distance == before && !kan) {
+                continue;
+            }
+            let width = child.remaining_ukeire_count(&unseen);
+            if width == 0
+                || (distance == before && width < baseline.remaining_ukeire_count(&unseen))
+            {
                 continue;
             }
             let score = if distance == 0 {
-                // The called tile is visible but is not a discard by the observer.
-                let score = value::evaluate(v, &after, &melds, cut, false, &unseen)?;
+                // Physical copies only matter once the hand needs scoring.
+                let mut after = hand.clone();
+                if let Some(t) = cut {
+                    after.remove(t).ok()?;
+                }
+                let score = value::evaluate(v, &after, &melds, cut, false, &visible)?;
                 if score.ron == 0 {
                     continue;
                 }
                 score.quality()
             } else {
-                if !yaku_path(v, &after, &melds) {
+                if !yaku_path(v, child.counts(), &melds) {
                     continue;
                 }
                 0
@@ -129,12 +146,14 @@ pub(super) fn kan(v: &PlayerView, actions: &[Action], cut: Tile) -> Option<Actio
         return None;
     }
     let base = v.discard_analysis()?.after_discard(cut.tile_type())?;
+    let unseen = v.remaining_invisible()?;
     let required = (
         Reverse(base.shanten()),
-        base.remaining_ukeire_count(&v.remaining_invisible()?),
+        base.remaining_ukeire_count(&unseen),
     );
     actions
         .iter()
+        .filter(|a| matches!(a, Action::Ankan(_) | Action::Kakan { .. }))
         .filter_map(|a| {
             let mut hand = r.hand.clone()?;
             if let Some(t) = r.drawn {
@@ -149,8 +168,9 @@ pub(super) fn kan(v: &PlayerView, actions: &[Action], cut: Tile) -> Option<Actio
                 Action::Kakan { tile, .. } => hand.remove(tile).ok()?,
                 _ => return None,
             }
-            let (distance, width) = shape(v, &hand)?;
-            let key = (Reverse(distance), width);
+            let child = shape(v, &hand)?;
+            let width = child.remaining_ukeire_count(&unseen);
+            let key = (Reverse(child.shanten()), width);
             (width > 0 && key >= required).then_some((key, a))
         })
         .max_by_key(|(k, _)| *k)

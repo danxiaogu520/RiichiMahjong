@@ -72,7 +72,7 @@ pub fn options(state: &GameState, window_id: WindowId, seat: Seat) -> Option<Cho
 /// Deduplicate physical tiles shared by discards, melds and pending offers.
 /// Each tile type uses four bits, one per physical copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct VisibleTiles([u8; 34]);
+pub(crate) struct VisibleTiles([u8; 34]);
 
 impl VisibleTiles {
     pub fn new() -> Self {
@@ -112,7 +112,7 @@ impl VisibleTiles {
         }
     }
 
-    pub fn offer(&mut self, offer: Offer) {
+    pub(super) fn offer(&mut self, offer: Offer) {
         if let OfferKind::Ankan(tiles) = offer.kind {
             for tile in tiles {
                 self.mark(tile);

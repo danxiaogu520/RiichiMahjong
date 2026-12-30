@@ -6,7 +6,7 @@ use crate::core::{Action, Hand, SeatMap, Tile, Wall};
 use crate::engine::{
     retained_waits, ActionPhase, ActionTurn, ActionWindow, Choice, EndReason, Engine, GameChange,
     GameMessage, GameStage, GameState, NextStep, Phase, PlayerState, PlayerView, RoundContinuation,
-    RoundPlay, RoundState, SubmitStatus, WindowId,
+    RoundPlay, RoundState, SubmitStatus, VisibleTiles, WindowId,
 };
 
 /// Fill the consumed prefix and replacement slots with already accounted-for
@@ -19,11 +19,12 @@ fn wall(v: &PlayerView, mut free: Vec<Tile>) -> Option<Wall> {
         .initial_live_end()
         .checked_sub(r.live_remaining)?
         .checked_sub(spent)?;
-    let mut used: Vec<_> = mode
-        .tile_set()
-        .tiles()
-        .filter(|t| !free.contains(t) && !r.dora_indicators.contains(t))
-        .collect();
+    let mut reserved = VisibleTiles::new();
+    for &tile in free.iter().chain(&r.dora_indicators) {
+        reserved.mark(tile);
+    }
+    let mut used = Vec::with_capacity(front + spent);
+    used.extend(mode.tile_set().tiles().filter(|&t| !reserved.contains(t)));
     if used.len() != front + spent || r.dora_indicators.len() > 5 {
         return None;
     }
@@ -154,6 +155,7 @@ fn trial(mut game: Engine, v: &PlayerView, action: Action, objective: Objective)
     let mode = v.config.mode;
     let us = v.observer;
     let mut first = Some(Choice::Action(action));
+    let mut changes = Vec::new();
     // One round only. The continuation policy is non-recursive.
     for _ in 0..512 {
         let NextStep::Choose { window_id, pending } = game.next() else {
@@ -165,26 +167,29 @@ fn trial(mut game: Engine, v: &PlayerView, action: Action, objective: Objective)
         } else {
             EfficiencyBot.choose(&game.view_for(seat).ok()?)?
         };
-        let step = game.submit(GameMessage::Choose {
+        let message = GameMessage::Choose {
             window_id,
             seat,
             choice,
-        });
-        if matches!(step.status, SubmitStatus::Rejected(_)) {
+        };
+        if matches!(
+            game.submit_into(message, &mut changes),
+            SubmitStatus::Rejected(_)
+        ) {
             return None;
         }
-        for change in step.changes {
+        for change in &changes {
             if let GameChange::RoundEnded { reason, result } = change {
                 let won = match reason {
                     EndReason::Ron { winners, .. } => winners.contains(&us),
-                    EndReason::Tsumo { winner } => winner == us,
+                    EndReason::Tsumo { winner } => *winner == us,
                     _ => false,
                 };
                 if objective == Objective::WinHand {
                     return Some(i64::from(won));
                 }
                 let points = &result.points_after;
-                let (place, weight) = match result.continuation {
+                let (place, weight) = match &result.continuation {
                     RoundContinuation::Finished(game) => (game.rankings[us].place, 1_000_000),
                     _ => (
                         1 + points
