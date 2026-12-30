@@ -6,7 +6,7 @@ pub use efficiency::{DiscardReport, Improvement};
 
 use std::sync::OnceLock;
 
-use super::shape::tenpai_wait_mask;
+use super::shape::ORPHANS;
 use super::{TileCounts, TileMask};
 use crate::core::{TileSet, TileType};
 
@@ -15,6 +15,16 @@ const SUIT_PROFILES: usize = 126;
 const HONOR_PROFILES: usize = 55;
 const MERGED_PROFILES: usize = 180;
 const SANMA_MAN_PROFILES: usize = 10;
+
+const ORPHAN_BITS: u64 = {
+    let mut bits = 0;
+    let mut i = 0;
+    while i < ORPHANS.len() {
+        bits |= 1 << ORPHANS[i].index();
+        i += 1;
+    }
+    bits
+};
 
 const SUIT_HI_ENTRIES: usize = 5usize.pow(6);
 const SUIT_PAGE_SIZE: usize = 5usize.pow(3);
@@ -52,6 +62,21 @@ fn base5(slice: &[u8]) -> usize {
     slice.iter().fold(0, |acc, &n| acc * 5 + usize::from(n))
 }
 
+// The first six ranks of each number suit are three base-25
+// digits. Pack the three pairs into u16 lanes. Each digit <= 24,
+// so the largest weighted sum (5^6 - 1) fits without spilling.
+#[inline(always)]
+fn suit_hi(tiles: &[u8]) -> usize {
+    let bytes = u64::from_le_bytes(tiles[..8].try_into().unwrap());
+    // Ignore ranks 7 and 8 in the loaded word. For each pair, the
+    // earlier rank is the most significant base-5 digit.
+    let first = bytes & 0x00ff_00ff_00ff;
+    let second = (bytes >> 8) & 0x00ff_00ff_00ff;
+    let pairs = first * 5 + second;
+    let weights = (625u64 << 32) | (25u64 << 16) | 1;
+    ((pairs.wrapping_mul(weights) >> 32) & 0xffff) as usize
+}
+
 #[inline(always)]
 fn suit_page(hi: usize) -> usize {
     let offset = hi * 2;
@@ -78,7 +103,7 @@ fn honor_key_at(page: usize, lo: usize) -> usize {
 
 #[inline(always)]
 fn suit_key(tiles: &[u8]) -> usize {
-    suit_key_at(suit_page(base5(&tiles[..6])), base5(&tiles[6..9]))
+    suit_key_at(suit_page(suit_hi(tiles)), base5(&tiles[6..9]))
 }
 
 #[inline(always)]
@@ -179,31 +204,25 @@ struct Special {
 
 impl Special {
     fn new(counts: &TileCounts) -> Self {
-        const ORPHANS: [TileType; 13] = [
-            TileType::MAN_1,
-            TileType::MAN_9,
-            TileType::PIN_1,
-            TileType::PIN_9,
-            TileType::SOU_1,
-            TileType::SOU_9,
-            TileType::EAST,
-            TileType::SOUTH,
-            TileType::WEST,
-            TileType::NORTH,
-            TileType::HAKU,
-            TileType::HATSU,
-            TileType::CHUN,
-        ];
-        let tiles = counts.as_array();
+        // Four reductions on the same contiguous tiles let the compiler
+        // vectorize both special hands without gathering the 13 orphans.
+        const IS_ORPHAN: [i8; 34] = {
+            let mut mask = [0; 34];
+            let mut i = 0;
+            while i < ORPHANS.len() {
+                mask[ORPHANS[i].index()] = 1;
+                i += 1;
+            }
+            mask
+        };
         let mut result = Self::default();
-        for &count in tiles {
-            result.distinct += i8::from(count != 0);
-            result.pairs += i8::from(count >= 2);
-        }
-        for kind in ORPHANS {
-            let count = tiles[kind.index()];
-            result.orphans += i8::from(count != 0);
-            result.orphan_pairs += i8::from(count >= 2);
+        for (&count, orphan) in counts.as_array().iter().zip(IS_ORPHAN) {
+            let distinct = i8::from(count != 0);
+            let pair = i8::from(count >= 2);
+            result.distinct += distinct;
+            result.pairs += pair;
+            result.orphans += orphan & distinct;
+            result.orphan_pairs += orphan & pair;
         }
         result
     }
@@ -223,17 +242,58 @@ impl Special {
 
     #[inline(always)]
     fn chiitoitsu(self) -> i8 {
-        6 - self.pairs + (7 - self.distinct).max(0)
+        self.chiitoitsu_distance() as i8 - 1
     }
 
     #[inline(always)]
     fn kokushi(self) -> i8 {
-        13 - self.orphans - i8::from(self.orphan_pairs != 0)
+        self.kokushi_distance() as i8 - 1
+    }
+
+    #[inline(always)]
+    fn chiitoitsu_distance(self) -> u8 {
+        (7 - self.pairs + (7 - self.distinct).max(0)) as u8
+    }
+
+    #[inline(always)]
+    fn kokushi_distance(self) -> u8 {
+        (14 - self.orphans - i8::from(self.orphan_pairs != 0)) as u8
     }
 
     #[inline(always)]
     fn distance(self) -> u8 {
-        (self.chiitoitsu().min(self.kokushi()) + 1) as u8
+        self.chiitoitsu_distance().min(self.kokushi_distance())
+    }
+
+    fn draw_bits(self, counts: &TileCounts, distance: u8) -> u64 {
+        // Seven pairs needs another singleton to pair or, below seven
+        // distinct kinds, a new kind. Orphans needs a missing orphan or
+        // the first pair. Neither pattern can benefit from a third copy.
+        let seven = self.chiitoitsu_distance() == distance;
+        let thirteen = self.kokushi_distance() == distance;
+        if !seven && !thirteen {
+            return 0;
+        }
+        let mut missing = 0;
+        let mut singles = 0;
+        for (i, &n) in counts.as_array().iter().enumerate() {
+            missing |= u64::from(n == 0) << i;
+            singles |= u64::from(n == 1) << i;
+        }
+        let mut bits = 0;
+        if seven {
+            bits |= singles;
+            if self.distinct < 7 {
+                bits |= missing;
+            }
+        }
+        if thirteen {
+            bits |= ORPHAN_BITS & missing;
+            if self.orphan_pairs == 0 {
+                bits |= ORPHAN_BITS & singles;
+            }
+        }
+        bits
     }
 }
 
@@ -302,8 +362,8 @@ struct Prepared {
 impl Prepared {
     fn new(counts: &TileCounts, groups: usize, tile_set: TileSet) -> Self {
         let a = counts.as_array();
-        let hi_pin = base5(&a[9..15]);
-        let hi_sou = base5(&a[18..24]);
+        let hi_pin = suit_hi(&a[9..18]);
+        let hi_sou = suit_hi(&a[18..27]);
         let hi_honors = base5(&a[27..32]);
         let lo_pin = base5(&a[15..18]);
         let lo_sou = base5(&a[24..27]);
@@ -319,7 +379,7 @@ impl Prepared {
 
         let (hi_man, lo_man, page_man, man, two_others, numbers, nonseq) = match tile_set {
             TileSet::FourPlayer => {
-                let hi_man = base5(&a[..6]);
+                let hi_man = suit_hi(&a[..9]);
                 let lo_man = base5(&a[6..9]);
                 let page_man = suit_page(hi_man);
                 let man = suit_key_at(page_man, lo_man);
@@ -580,30 +640,77 @@ impl Prepared {
     }
 
     fn improving_draws(&self, distance: u8) -> TileMask {
-        match self.tile_set {
-            TileSet::FourPlayer => self.improving_draws_in::<false>(distance),
-            TileSet::ThreePlayer => self.improving_draws_in::<true>(distance),
-        }
-    }
-
-    #[inline(always)]
-    fn improving_draws_in<const SANMA: bool>(&self, distance: u8) -> TileMask {
-        let mut result = TileMask::EMPTY;
-        let tile_set = if SANMA {
-            TileSet::ThreePlayer
-        } else {
-            TileSet::FourPlayer
-        };
-        for kind in tile_set.tile_types() {
-            let held = self.counts.get(kind);
-            if held < 4
-                && self.distance_with_in::<SANMA>(self.replacement_in::<SANMA>(kind, held + 1))
-                    < distance
-            {
-                result.insert(kind);
+        // One draw can reduce each distance by at most one. Only patterns
+        // tied for the current minimum can therefore supply effective draws.
+        let mut bits = self
+            .special
+            .map_or(0, |s| s.draw_bits(&self.counts, distance));
+        let numbers = usize::from(self.numbers);
+        let nonseq = usize::from(self.nonseq);
+        if standard_distance_from_keys(numbers, nonseq, self.groups) == distance {
+            let suited = |n| standard_distance_from_keys(n, nonseq, self.groups) < distance;
+            let honors = |h| standard_distance_from_keys(numbers, h, self.groups) < distance;
+            match self.tile_set {
+                TileSet::FourPlayer => {
+                    for (suit, &other) in self.two_others.iter().enumerate() {
+                        bits |= self.draw_bits_in::<false>(suit, |key| {
+                            suited(merge_three(usize::from(other), key))
+                        });
+                    }
+                    bits |= self.draw_bits_in::<true>(3, honors);
+                }
+                TileSet::ThreePlayer => {
+                    let [man, pin, sou, z] = self.keys.map(usize::from);
+                    bits |= self.draw_bits_in::<false>(1, |key| suited(merge_two(key, sou)));
+                    bits |= self.draw_bits_in::<false>(2, |key| suited(merge_two(pin, key)));
+                    bits |=
+                        self.draw_bits_in::<true>(3, |key| honors(merge_sanma_nonseq(man, key)));
+                    for (index, step) in [(0, 5), (8, 1)] {
+                        if self.counts.as_array()[index] < 4 {
+                            let key = sanma_man_key_at(self.lo[0] + step);
+                            bits |= u64::from(honors(merge_sanma_nonseq(key, z))) << index;
+                        }
+                    }
+                }
             }
         }
-        result
+        if self.tile_set == TileSet::ThreePlayer {
+            bits &= !0xfe; // Seven pairs cannot add 2m..8m in sanma.
+        }
+        TileMask::from_low_bits(bits)
+    }
+
+    // Within one block the other suits and the merge operation are fixed.
+    // Changing a high digit selects a new page, a low digit stays on it.
+    #[inline(always)]
+    fn draw_bits_in<const HONORS: bool>(
+        &self,
+        suit: usize,
+        improves: impl Fn(usize) -> bool,
+    ) -> u64 {
+        let (high, low): (&[usize], &[usize]) = if HONORS {
+            (&POW5_HONOR_HI, &POW5_HONOR_LO)
+        } else {
+            (&POW5_SUIT_HI, &POW5_SUIT_LO)
+        };
+        let key_at = if HONORS { honor_key_at } else { suit_key_at };
+        let page_at = if HONORS { honor_page } else { suit_page };
+        let start = suit * 9;
+        let held = &self.counts.as_array()[start..];
+        let mut bits = 0;
+        for (pos, &step) in high.iter().enumerate() {
+            if held[pos] < 4 {
+                let page = page_at(self.hi[suit] + step);
+                bits |= u64::from(improves(key_at(page, self.lo[suit]))) << pos;
+            }
+        }
+        for (offset, &step) in low.iter().enumerate() {
+            let pos = high.len() + offset;
+            if held[pos] < 4 {
+                bits |= u64::from(improves(key_at(self.page[suit], self.lo[suit] + step))) << pos;
+            }
+        }
+        bits << start
     }
 }
 
@@ -657,13 +764,9 @@ impl DrawAnalysis {
     }
 
     pub fn ukeire_mask(&self) -> TileMask {
-        *self.effective.get_or_init(|| {
-            if self.distance == 1 {
-                tenpai_wait_mask(self.counts())
-            } else {
-                self.prepared.improving_draws(self.distance)
-            }
-        })
+        *self
+            .effective
+            .get_or_init(|| self.prepared.improving_draws(self.distance))
     }
 
     /// Counts copies using only the concealed hand.
@@ -705,19 +808,25 @@ impl DrawAnalysis {
         }
 
         let mut result = TileMask::EMPTY;
-        self.visit_swaps(remaining, |draw, _, after, mask| {
-            copies(after, mask) > baseline && result.insert(draw)
-        });
+        self.visit_swaps(
+            remaining,
+            |_| TileMask::EMPTY,
+            |draw, _, after, mask| copies(after, mask) > baseline && result.insert(draw),
+        );
         result
     }
 
-    // Each candidate draw must be addable and ineffective. A true return
-    // skips later discards for that draw when only a mask is needed.
-    fn visit_swaps(
+    /// Visit exchanges that retain the shanten reached by each addable
+    /// draw. A true return skips further discards for this draw. Discarding
+    /// the draw itself just restores the original hand and is omitted.
+    /// The caller can also skip draws already evaluated for a given cut.
+    pub(crate) fn visit_swaps(
         &self,
         mut remaining: TileMask,
+        skip: impl Fn(TileType) -> TileMask,
         mut visit: impl FnMut(TileType, TileType, &TileCounts, TileMask) -> bool,
     ) {
+        let effective = self.ukeire_mask();
         for discard in self.tile_set().tile_types() {
             if remaining.is_empty() {
                 break;
@@ -727,22 +836,26 @@ impl DrawAnalysis {
             };
             let sub_distance = sub.distance();
             debug_assert!((self.distance..=self.distance + 1).contains(&sub_distance));
-            for draw in remaining.difference(TileMask::singleton(discard)) {
+            // A cut that costs one step needs a compensating draw and
+            // cannot retain an improvement. A free cut always accepts
+            // sideways draws but must still preserve any improvement.
+            let available = remaining.difference(TileMask::singleton(discard));
+            let sideways = available.difference(effective);
+            let candidates = if sub_distance > self.distance {
+                sideways & sub.improving_draws(sub_distance)
+            } else if available.intersects(effective) {
+                sideways | (available & sub.improving_draws(sub_distance))
+            } else {
+                sideways
+            };
+            for draw in candidates.difference(skip(discard)) {
                 let change = sub.replacement(draw, sub.counts.get(draw) + 1);
-                // H + draw has the original distance because draw is ineffective.
-                // H - discard + draw lies between H + draw and H - discard.
-                if sub_distance > self.distance && sub.distance_with(change) != self.distance {
-                    continue;
-                }
                 let mut after = sub.counts;
                 after
                     .add(draw)
                     .expect("addable draw after removing a different kind");
-                let mask = if self.distance == 1 {
-                    tenpai_wait_mask(&after)
-                } else {
-                    sub.replaced(after, change).improving_draws(self.distance)
-                };
+                let target = self.distance - u8::from(effective.contains(draw));
+                let mask = sub.replaced(after, change).improving_draws(target);
                 if visit(draw, discard, &after, mask) {
                     remaining.remove(draw);
                 }
@@ -779,6 +892,33 @@ impl DiscardAnalysis {
 
     pub fn after_discard(&self, kind: TileType) -> Option<DrawAnalysis> {
         self.prepared.without(kind).map(DrawAnalysis::from_prepared)
+    }
+
+    /// Among the offered discards, keep every kind with minimum shanten.
+    /// Removing one tile can only preserve the distance or raise it by one.
+    /// If all preserving cuts are forbidden, all remaining cuts tie.
+    pub(crate) fn best_discards(&self, offered: TileMask) -> TileMask {
+        let distance = self.prepared.distance();
+        let mut held = TileMask::EMPTY;
+        let mut preserving = TileMask::EMPTY;
+        for kind in offered {
+            let Some(after) = self.counts().get(kind).checked_sub(1) else {
+                continue;
+            };
+            held.insert(kind);
+            if self
+                .prepared
+                .distance_with(self.prepared.replacement(kind, after))
+                == distance
+            {
+                preserving.insert(kind);
+            }
+        }
+        if preserving.is_empty() {
+            held
+        } else {
+            preserving
+        }
     }
 
     /// One child per distinct held kind, in ascending tile-type index order.
@@ -1092,6 +1232,21 @@ mod tests {
     use super::*;
     use crate::algorithm::test_support::hand;
     use crate::algorithm::{decompose_hand, waits, WaitKind};
+
+    #[test]
+    fn suit_pages_encode_six_ranks_independently_of_the_suffix() {
+        for index in 0..SUIT_HI_ENTRIES {
+            let mut suit = [0; 9];
+            let mut rest = index;
+            for count in suit[..6].iter_mut().rev() {
+                *count = (rest % 5) as u8;
+                rest /= 5;
+            }
+            assert_eq!(suit_hi(&suit), index);
+            suit[6..].fill(4);
+            assert_eq!(suit_hi(&suit), index);
+        }
+    }
 
     #[test]
     fn reference_dp_and_paged_lookup_agree_on_verified_rows_and_boundaries() {

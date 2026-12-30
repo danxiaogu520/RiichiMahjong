@@ -30,7 +30,9 @@ impl TileCounts {
     }
 
     pub fn from_hand(hand: &Hand) -> Option<Self> {
-        Self::from_array(hand.counts())
+        // Hand already guarantees distinct physical copies, so no kind
+        // can exceed four. Only the concealed size still needs checking.
+        (hand.len() <= 14).then(|| Self(hand.counts()))
     }
 
     /// Constructs counts from physical tiles. Distinct copies of the same type may coexist,
@@ -62,6 +64,10 @@ impl TileCounts {
         &self.0
     }
 
+    // Keep the byte reduction separate from the base-5 suit lookups.
+    // Merging the two can turn the vectorized sum into 34 scalar loads
+    // whose values have to be spilled until the lookups use them.
+    #[inline(never)]
     pub fn total(&self) -> u8 {
         self.0.iter().sum()
     }
