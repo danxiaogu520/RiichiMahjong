@@ -9,13 +9,13 @@ pub(crate) fn tile_type_name(kind: TileType, red: bool) -> String {
     match kind.index() {
         27..=33 => ["E", "S", "W", "N", "P", "F", "C"][kind.index() - 27].into(),
         index => {
-            let suit = char::from(b"mps"[index / 9]);
-            let rank = index % 9 + 1;
+            let mut name = String::with_capacity(2 + usize::from(red));
+            name.push(char::from(b'1' + (index % 9) as u8));
+            name.push(char::from(b"mps"[index / 9]));
             if red {
-                format!("{rank}{suit}r")
-            } else {
-                format!("{rank}{suit}")
+                name.push('r');
             }
+            name
         }
     }
 }

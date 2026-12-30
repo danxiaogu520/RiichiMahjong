@@ -235,6 +235,22 @@ fn tenhou_xml_four_player_parses_all_melds_riichi_double_ron_and_ryukyoku() {
 
     // 明文与 gzip、parse 全部一致。
     let replay = tenhou::parse_xml(&xml).unwrap();
+    // Borrow plain attributes but still decode entities in names, numbers and IDs.
+    let escaped = xml
+        .replace("South", "S&#111;uth")
+        .replace("type=\"169\"", "type=\"1&#54;9\"")
+        .replace("ref=\"2026", "ref=\"&#50;026");
+    assert_eq!(tenhou::parse_xml(&escaped).unwrap(), replay);
+    let invalid = xml.replace("South", "&unknown;");
+    assert!(tenhou::parse_xml(&invalid).is_err());
+    // Read fields in semantic order even when they occur in a different
+    // order on the wire. Unused attributes need no entity decoding.
+    let reordered = xml
+        .replace(r#"who="0" step="1""#, r#"step="1" who="0""#)
+        .replace(r#"type="169""#, r#"ignored="&unknown;" type="169""#);
+    assert_eq!(tenhou::parse_xml(&reordered).unwrap(), replay);
+    let duplicate = xml.replace(r#"who="0" step="1""#, r#"who="0" who="0" step="1""#);
+    assert!(tenhou::parse_xml(&duplicate).is_err());
     let gz = gzip(xml.as_bytes());
     assert_eq!(tenhou::parse_xml_bytes(&gz).unwrap(), replay);
     assert_eq!(parse(&gz).unwrap(), replay);
@@ -353,6 +369,95 @@ fn tenhou_xml_three_player_parses_sanma_and_kita() {
 // =========================================================================
 // 2. 天凤 tenhou.net/6 JSON 原生解析（四麻 + URL 前缀 + 三麻 f44 拔北 + 回溯）
 // =========================================================================
+
+#[test]
+fn direct_mjai_export_matches_per_event_encoding_and_seat_filtering() {
+    for bytes in [
+        include_bytes!("fixtures/replay/tenhou-four-player-finished.json").as_slice(),
+        include_bytes!("fixtures/replay/majsoul-three-player.mjai.jsonl").as_slice(),
+    ] {
+        let record = parse(bytes).unwrap();
+        let events = record.to_mjai_events();
+        let mut expected = String::new();
+        for event in &events {
+            expected.push_str(&event.to_json_line().unwrap());
+            expected.push('\n');
+        }
+        assert_eq!(record.to_mjai_jsonl().unwrap(), expected);
+        assert_eq!(replay_mjai::encode_jsonl(&events).unwrap(), expected);
+        for &seat in record.config.mode.seats() {
+            assert_eq!(
+                record.seat_mjai_events(seat).unwrap(),
+                replay_mjai::filter_for_seat(&events, seat)
+            );
+        }
+    }
+}
+
+#[test]
+fn auto_detection_keeps_city_priority_and_tenhou_diagnostics() {
+    let log = include_str!("fixtures/replay/tenhou-four-player.json");
+    for marker in [
+        r#""handRecord":[]"#,
+        r#""data":{"hand_record":null}"#,
+        r#""data":{"hand\u0052ecord":[]}"#,
+    ] {
+        let mixed = log.replacen('{', &format!("{{{marker},"), 1);
+        let error = riichi_city::parse_json(&mixed).unwrap_err();
+        assert_eq!(parse(mixed.as_bytes()).unwrap_err(), error);
+    }
+    let escaped = log.replacen(r#""log""#, r#""\u006cog""#, 1);
+    assert_eq!(
+        parse(escaped.as_bytes()).unwrap(),
+        tenhou::parse_json(log).unwrap()
+    );
+    for invalid in [
+        r#"{"log":[],"log":[]}"#,
+        r#"{"log":[42]}"#,
+        r#"{"name":1,"log":[]}"#,
+    ] {
+        assert_eq!(
+            parse(invalid.as_bytes()).unwrap_err(),
+            tenhou::parse_json(invalid).unwrap_err()
+        );
+    }
+}
+
+#[test]
+fn tenhou_pon_can_refer_to_the_second_identical_discard() {
+    // Calling the first 1m would skip South's draw, leaving East's
+    // intervening pon of South's discard without a source.
+    let input = serde_json::json!({
+        "name": ["E", "S", "W"],
+        "log": [[
+            [0, 0, 0], [35000, 35000, 35000], [47], [],
+            [11,11,42,42], [21, "4242p42"], [11, 11],
+            [], [42], [60],
+            [11,11,43], ["11p1111"], [43],
+            ["流局", [0, 0, 0]]
+        ]]
+    })
+    .to_string();
+    let record = parse(input.as_bytes()).unwrap();
+    assert_eq!(record, tenhou::parse_json(&input).unwrap());
+    let calls: Vec<_> = record
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            riichi_mahjong::record::Event::Pon {
+                seat, from, called, ..
+            } => Some((*seat, *from, called.kind)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (Seat::EAST, Seat::SOUTH, TileType::SOUTH),
+            (Seat::WEST, Seat::EAST, TileType::MAN_1),
+        ]
+    );
+}
 
 #[test]
 fn tenhou_json_four_player_and_url_prefix_and_sanma_kita() {
@@ -1059,6 +1164,17 @@ fn riichi_city_native_json_parses_4p_seat_rotation_melds_dora_and_3p_kita() {
     });
 
     let replay = parse(&gzip(rc_4p.to_string().as_bytes())).unwrap();
+    assert_eq!(replay, riichi_city::parse_json(&rc_4p.to_string()).unwrap());
+    let mut objects = rc_4p.clone();
+    for event in objects["data"]["handRecord"][0]["handEventRecord"]
+        .as_array_mut()
+        .unwrap()
+    {
+        if let Some(text) = event["data"].as_str() {
+            event["data"] = serde_json::from_str(text).unwrap();
+        }
+    }
+    assert_eq!(replay, parse(objects.to_string().as_bytes()).unwrap());
     assert_eq!(replay.source, RecordSource::RiichiCityJson);
     assert_eq!(replay.config.mode, GameMode::FourPlayer);
     assert_eq!(replay.game_id.as_deref(), Some("rc-test-log-001"));
@@ -1211,6 +1327,7 @@ fn majsoul_notile_liuju_ankan_and_riichi_city_kakan_tsumo_and_suggested_configs(
         }
     });
     let ms = majsoul::parse_json(&mjsoul_json.to_string()).unwrap();
+    assert_eq!(ms, parse(mjsoul_json.to_string().as_bytes()).unwrap());
     assert_eq!(ms.config.length, GameLength::Tonpuu);
     assert_eq!(ms.rounds().len(), 2);
     assert!(exported(&ms.rounds()[0]).contains(&Event::Ankan {

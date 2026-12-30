@@ -1,6 +1,8 @@
 use crate::import::model::RecordWriter;
+use quick_xml::events::attributes::{Attribute, Attributes};
 use quick_xml::events::{BytesStart, Event as XmlEvent};
 use quick_xml::Reader;
+use std::borrow::Cow;
 
 use crate::core::{GameMode, SeatMap};
 
@@ -85,28 +87,30 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
         Ok(round)
     };
 
-    let mut buf = Vec::new();
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(XmlEvent::Start(e)) | Ok(XmlEvent::Empty(e)) => {
-                let tag_bytes = e.name().as_ref().to_vec();
-                let tag = std::str::from_utf8(&tag_bytes)
+                let name = e.name();
+                let tag = std::str::from_utf8(name.as_ref())
                     .map_err(|err| ReplayError::Xml(err.to_string()))?;
 
                 match tag {
                     "mjloggm" => {}
                     "SHUFFLE" => {
-                        if let Some(seed) = attr_opt(&e, "seed")? {
-                            wall_seed = Some(seed);
+                        let mut attrs = TagAttributes::new(&e);
+                        if let Some(seed) = attrs.take("seed")? {
+                            wall_seed = Some(seed.into_owned());
                         }
-                        if let Some(r) = attr_opt(&e, "ref")? {
+                        if let Some(r) = attrs.take("ref")? {
                             if !r.is_empty() {
-                                game_id = Some(r);
+                                game_id = Some(r.into_owned());
                             }
                         }
                     }
                     "GO" => {
-                        let go_type: u32 = attr_req(&e, "type")?
+                        let mut attrs = TagAttributes::new(&e);
+                        let go_type: u32 = attrs
+                            .require("type")?
                             .parse()
                             .map_err(|_| ReplayError::Xml("invalid GO type".into()))?;
                         red_fives = (go_type & 0x02) == 0;
@@ -123,19 +127,20 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                         rule_label = Some(format_go_label(go_type));
                     }
                     "UN" => {
+                        let mut attrs = TagAttributes::new(&e);
                         // 开场前的 UN 包含四家名字、段位、R 值；局中 UN 仅为断线重连通知。
                         if !started_taikyoku && !saw_un {
                             saw_un = true;
                             for (i, slot) in raw_names.iter_mut().enumerate().take(4) {
                                 let key = format!("n{i}");
-                                if let Some(val) = attr_opt(&e, &key)? {
+                                if let Some(val) = attrs.take(&key)? {
                                     *slot = percent_decode_utf8(&val);
                                 }
                             }
-                            if let Some(dan) = attr_opt(&e, "dan")? {
+                            if let Some(dan) = attrs.take("dan")? {
                                 raw_dans = dan.split(',').map(str::to_string).collect();
                             }
-                            if let Some(rate) = attr_opt(&e, "rate")? {
+                            if let Some(rate) = attrs.take("rate")? {
                                 raw_rates = rate.split(',').map(str::to_string).collect();
                             }
                         }
@@ -144,8 +149,9 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                         started_taikyoku = true;
                     }
                     "INIT" => {
+                        let mut attrs = TagAttributes::new(&e);
                         let writer = output.get_or_insert_with(|| {
-                            RecordWriter::new(
+                            let mut writer = RecordWriter::new(
                                 RecordSource::TenhouXml,
                                 crate::import::model::preset(
                                     RecordSource::TenhouXml,
@@ -153,12 +159,24 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                                     length,
                                     red_fives,
                                 ),
-                            )
+                            );
+                            // Most tags produce one event. Leave space for round
+                            // endings and cap the estimate on untrusted input.
+                            let tags = xml
+                                .as_bytes()
+                                .iter()
+                                .take(64 * 1024)
+                                .filter(|&&b| b == b'<')
+                                .count();
+                            writer.reserve_events((tags + 16).min(4096));
+                            writer
                         });
-                        if let Some(prev) = active.take() {
-                            writer.push(finalize_round(prev, mode)?)?;
-                        }
-                        let seed = parse_int_list::<i32>(&attr_req(&e, "seed")?, "INIT.seed")?;
+                        let mut events = if let Some(prev) = active.take() {
+                            writer.push(finalize_round(prev, mode)?)?
+                        } else {
+                            Vec::new()
+                        };
+                        let seed = parse_int_list::<i32>(&attrs.require("seed")?, "INIT.seed")?;
                         if seed.len() < 6 {
                             return Err(ReplayError::Xml("INIT.seed requires 6 integers".into()));
                         }
@@ -174,33 +192,30 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                             .map_err(|_| ReplayError::Xml("invalid dora id".into()))?;
                         let dora_marker = parse_tenhou_xml_tile(dora_id, red_fives)?;
 
-                        let oya: u8 = attr_req(&e, "oya")?
+                        let oya: u8 = attrs
+                            .require("oya")?
                             .parse()
                             .map_err(|_| ReplayError::Xml("invalid INIT.oya".into()))?;
                         let dealer = seat_from_u8(oya, mode)?;
 
-                        let ten_raw = parse_int_list::<i32>(&attr_req(&e, "ten")?, "INIT.ten")?;
+                        let ten_raw = parse_int_list::<i32>(&attrs.require("ten")?, "INIT.ten")?;
                         if ten_raw.len() < mode.player_count() {
                             return Err(ReplayError::Xml("INIT.ten too short".into()));
                         }
-                        let scores_vec: Vec<i32> = ten_raw[..mode.player_count()]
-                            .iter()
-                            .map(|v| v * 100)
-                            .collect();
-                        let scores = seat_map_from_vec(mode, scores_vec.clone(), "INIT.ten")?;
+                        let scores = SeatMap::from_fn(mode, |seat| ten_raw[seat.index()] * 100);
 
                         let mut hands_vec = Vec::with_capacity(mode.player_count());
                         for i in 0..mode.player_count() {
                             let key = format!("hai{i}");
-                            let raw = attr_req(&e, &key)?;
+                            let raw = attrs.require(&key)?;
                             let ids = parse_int_list::<u8>(&raw, &key)?;
                             let mut tiles = Vec::with_capacity(ids.len());
                             for id in ids {
-                                tiles.push(parse_tenhou_xml_tile(id, red_fives)?);
+                                tiles.push(Some(parse_tenhou_xml_tile(id, red_fives)?));
                             }
                             hands_vec.push(tiles);
                         }
-                        let start = Event::RoundStarted {
+                        events.push(Event::RoundStarted {
                             round_wind,
                             indicator: dora_marker,
                             kyoku,
@@ -208,19 +223,12 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                             riichi_sticks: kyotaku,
                             dealer,
                             points: scores,
-                            hands: seat_map_from_vec(
-                                mode,
-                                hands_vec
-                                    .into_iter()
-                                    .map(|h| h.into_iter().map(Some).collect())
-                                    .collect(),
-                                "hands",
-                            )?,
-                        };
+                            hands: seat_map_from_vec(mode, hands_vec, "hands")?,
+                        });
                         active = Some(ActiveRound {
                             round: RoundBuffer {
                                 wall_hint: wall_seed.clone(),
-                                events: vec![start],
+                                events,
                                 settlement: ReplaySettlement::Incomplete,
                             },
                             last_draw: [None; 4],
@@ -232,7 +240,9 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                         });
                     }
                     "DORA" => {
-                        let hai: u8 = attr_req(&e, "hai")?
+                        let mut attrs = TagAttributes::new(&e);
+                        let hai: u8 = attrs
+                            .require("hai")?
                             .parse()
                             .map_err(|_| ReplayError::Xml("invalid DORA.hai".into()))?;
                         let marker = parse_tenhou_xml_tile(hai, red_fives)?;
@@ -241,10 +251,13 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                         }
                     }
                     "REACH" => {
-                        let who: u8 = attr_req(&e, "who")?
+                        let mut attrs = TagAttributes::new(&e);
+                        let who: u8 = attrs
+                            .require("who")?
                             .parse()
                             .map_err(|_| ReplayError::Xml("invalid REACH.who".into()))?;
-                        let step: u8 = attr_req(&e, "step")?
+                        let step: u8 = attrs
+                            .require("step")?
                             .parse()
                             .map_err(|_| ReplayError::Xml("invalid REACH.step".into()))?;
                         let _ = seat_from_u8(who, mode)?;
@@ -265,10 +278,13 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                         }
                     }
                     "N" => {
-                        let who: u8 = attr_req(&e, "who")?
+                        let mut attrs = TagAttributes::new(&e);
+                        let who: u8 = attrs
+                            .require("who")?
                             .parse()
                             .map_err(|_| ReplayError::Xml("invalid N.who".into()))?;
-                        let m: u16 = attr_req(&e, "m")?
+                        let m: u16 = attrs
+                            .require("m")?
                             .parse()
                             .map_err(|_| ReplayError::Xml("invalid N.m".into()))?;
                         let _ = seat_from_u8(who, mode)?;
@@ -279,15 +295,18 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                         }
                     }
                     "AGARI" => {
-                        let who: u8 = attr_req(&e, "who")?
+                        let mut attrs = TagAttributes::new(&e);
+                        let who: u8 = attrs
+                            .require("who")?
                             .parse()
                             .map_err(|_| ReplayError::Xml("invalid AGARI.who".into()))?;
-                        let from_who: u8 = attr_req(&e, "fromWho")?
+                        let from_who: u8 = attrs
+                            .require("fromWho")?
                             .parse()
                             .map_err(|_| ReplayError::Xml("invalid AGARI.fromWho".into()))?;
                         let seat = seat_from_u8(who, mode)?;
                         let from = seat_from_u8(from_who, mode)?;
-                        let winning_tile = match attr_opt(&e, "machi")? {
+                        let winning_tile = match attrs.take("machi")? {
                             Some(val) if !val.is_empty() => {
                                 let id: u8 = val
                                     .parse()
@@ -296,7 +315,7 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                             }
                             _ => None,
                         };
-                        let ura_markers = match attr_opt(&e, "doraHaiUra")? {
+                        let ura_markers = match attrs.take("doraHaiUra")? {
                             Some(val) if !val.is_empty() => {
                                 let ids = parse_int_list::<u8>(&val, "AGARI.doraHaiUra")?;
                                 let mut out = Vec::with_capacity(ids.len());
@@ -307,8 +326,8 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                             }
                             _ => None,
                         };
-                        let deltas = parse_sc_deltas(attr_opt(&e, "sc")?.as_deref(), mode)?;
-                        let (fu, points) = match attr_opt(&e, "ten")? {
+                        let deltas = parse_sc_deltas(attrs.take("sc")?.as_deref(), mode)?;
+                        let (fu, points) = match attrs.take("ten")? {
                             Some(val) => {
                                 let nums = parse_int_list::<i32>(&val, "AGARI.ten")?;
                                 (
@@ -321,7 +340,7 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                         let mut yaku = Vec::new();
                         let mut han_sum: u32 = 0;
                         let mut yakuman = false;
-                        if let Some(val) = attr_opt(&e, "yaku")? {
+                        if let Some(val) = attrs.take("yaku")? {
                             let nums = parse_int_list::<u32>(&val, "AGARI.yaku")?;
                             for pair in nums.as_chunks::<2>().0 {
                                 if pair[1] > 0 {
@@ -333,7 +352,7 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                                 }
                             }
                         }
-                        if let Some(val) = attr_opt(&e, "yakuman")? {
+                        if let Some(val) = attrs.take("yakuman")? {
                             let nums = parse_int_list::<u32>(&val, "AGARI.yakuman")?;
                             if !nums.is_empty() {
                                 yakuman = true;
@@ -345,26 +364,24 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                                 }
                             }
                         }
-                        if let Some(owari) = attr_opt(&e, "owari")? {
+                        if let Some(owari) = attrs.take("owari")? {
                             final_owari = Some(parse_owari(&owari, mode)?);
                         }
 
                         if let Some(cur) = active.as_mut() {
-                            let delta_map = if let Some(d) = &deltas {
+                            let delta_map = if let Some(d) = deltas {
                                 for (acc, &val) in cur.total_deltas.iter_mut().zip(d.iter()) {
                                     *acc += val;
                                 }
-                                Some(seat_map_from_vec(mode, d.clone(), "AGARI.sc")?)
+                                Some(seat_map_from_vec(mode, d, "AGARI.sc")?)
                             } else {
                                 None
                             };
                             cur.round.events.push(Event::Win {
-                                seat: seat_from_u8(who, mode)?,
-                                from: seat_from_u8(from_who, mode)?,
+                                seat,
+                                from,
                                 tile: winning_tile,
-                                deltas: deltas
-                                    .map(|v| seat_map_from_vec(mode, v, "deltas"))
-                                    .transpose()?,
+                                deltas: delta_map,
                                 ura: ura_markers,
                             });
                             cur.has_agari = true;
@@ -382,7 +399,8 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                         }
                     }
                     "RYUUKYOKU" => {
-                        let reason = attr_opt(&e, "type")?.map(|t| match t.as_str() {
+                        let mut attrs = TagAttributes::new(&e);
+                        let reason = attrs.take("type")?.map(|t| match t.as_ref() {
                             "nm" => "nagashi_mangan".to_string(),
                             "yao9" => "kyuushu_kyuuhai".to_string(),
                             "kaze4" => "four_wind_discards".to_string(),
@@ -391,20 +409,19 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
                             "kan4" => "four_kans".to_string(),
                             other => other.to_string(),
                         });
-                        let reported_deltas =
-                            parse_sc_deltas(attr_opt(&e, "sc")?.as_deref(), mode)?;
+                        let reported_deltas = parse_sc_deltas(attrs.take("sc")?.as_deref(), mode)?;
                         let deltas = reported_deltas
                             .clone()
                             .unwrap_or_else(|| vec![0; mode.player_count()]);
                         let mut tenpai_flags = vec![false; mode.player_count()];
                         let mut any_tenpai_attr = false;
                         for (i, flag) in tenpai_flags.iter_mut().enumerate() {
-                            if attr_opt(&e, &format!("hai{i}"))?.is_some() {
+                            if attrs.take(&format!("hai{i}"))?.is_some() {
                                 *flag = true;
                                 any_tenpai_attr = true;
                             }
                         }
-                        if let Some(owari) = attr_opt(&e, "owari")? {
+                        if let Some(owari) = attrs.take("owari")? {
                             final_owari = Some(parse_owari(&owari, mode)?);
                         }
                         if let Some(cur) = active.as_mut() {
@@ -464,7 +481,6 @@ pub fn parse_xml(xml: &str) -> Result<Record, ReplayError> {
             Err(err) => return Err(ReplayError::Xml(err.to_string())),
             _ => {}
         }
-        buf.clear();
     }
 
     let mut writer =
@@ -661,21 +677,50 @@ fn decode_naki(
     }
 }
 
-fn attr_opt(e: &BytesStart<'_>, name: &str) -> Result<Option<String>, ReplayError> {
-    for attr in e.attributes() {
-        let attr = attr.map_err(|err| ReplayError::Xml(err.to_string()))?;
-        if attr.key.as_ref() == name.as_bytes() {
-            let val = attr
-                .unescape_value()
-                .map_err(|err| ReplayError::Xml(err.to_string()))?;
-            return Ok(Some(val.into_owned()));
-        }
-    }
-    Ok(None)
+// Each tag reads a field at most once. Keep skipped attributes for later
+// lookups, preserving both source order checks and lazy entity decoding.
+struct TagAttributes<'a> {
+    remaining: Attributes<'a>,
+    skipped: Vec<Attribute<'a>>,
 }
 
-fn attr_req(e: &BytesStart<'_>, name: &str) -> Result<String, ReplayError> {
-    attr_opt(e, name)?.ok_or_else(|| ReplayError::Xml(format!("missing XML attribute `{name}`")))
+impl<'a> TagAttributes<'a> {
+    fn new(tag: &'a BytesStart<'_>) -> Self {
+        Self {
+            remaining: tag.attributes(),
+            skipped: Vec::new(),
+        }
+    }
+
+    fn take(&mut self, name: &str) -> Result<Option<Cow<'a, str>>, ReplayError> {
+        let key = name.as_bytes();
+        let attr = if let Some(i) = self
+            .skipped
+            .iter()
+            .position(|attr| attr.key.as_ref() == key)
+        {
+            self.skipped.swap_remove(i)
+        } else {
+            loop {
+                let Some(next) = self.remaining.next() else {
+                    return Ok(None);
+                };
+                let attr = next.map_err(|err| ReplayError::Xml(err.to_string()))?;
+                if attr.key.as_ref() == key {
+                    break attr;
+                }
+                self.skipped.push(attr);
+            }
+        };
+        attr.unescape_value()
+            .map(Some)
+            .map_err(|err| ReplayError::Xml(err.to_string()))
+    }
+
+    fn require(&mut self, name: &str) -> Result<Cow<'a, str>, ReplayError> {
+        self.take(name)?
+            .ok_or_else(|| ReplayError::Xml(format!("missing XML attribute `{name}`")))
+    }
 }
 
 fn parse_int_list<T: std::str::FromStr>(raw: &str, field: &str) -> Result<Vec<T>, ReplayError> {

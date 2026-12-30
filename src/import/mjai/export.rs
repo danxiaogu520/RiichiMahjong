@@ -1,4 +1,4 @@
-use super::{encode_jsonl, filter_for_seat, tile_type_name, Event};
+use super::{codec::encode_events, tile_type_name, Event};
 use crate::core::Seat;
 use crate::import::ReplayError;
 use crate::record::{Event as RecordEvent, Record, TileFace};
@@ -12,8 +12,15 @@ fn hidden(t: Option<TileFace>) -> String {
 
 impl From<&RecordEvent> for Event {
     fn from(fact: &RecordEvent) -> Self {
+        Self::from_record(fact, None)
+    }
+}
+
+impl Event {
+    fn from_record(fact: &RecordEvent, observer: Option<Seat>) -> Self {
         use RecordEvent::*;
         let id = |s: Seat| s.index() as u8;
+        let visible = |s| observer.is_none_or(|observer| observer == s);
         match fact {
             RoundStarted {
                 round_wind,
@@ -33,13 +40,19 @@ impl From<&RecordEvent> for Event {
                 oya: id(*dealer),
                 scores: points.as_slice().to_vec(),
                 tehais: hands
-                    .values()
-                    .map(|h| h.iter().copied().map(hidden).collect())
+                    .iter()
+                    .map(|(seat, h)| {
+                        if visible(seat) {
+                            h.iter().copied().map(hidden).collect()
+                        } else {
+                            vec!["?".into(); h.len()]
+                        }
+                    })
                     .collect(),
             },
             Draw { seat, tile } => Self::Tsumo {
                 actor: id(*seat),
-                pai: hidden(*tile),
+                pai: hidden(tile.filter(|_| visible(*seat))),
             },
             Discard {
                 seat,
@@ -135,24 +148,35 @@ impl From<&RecordEvent> for Event {
 }
 
 impl Record {
-    pub fn to_mjai_events(&self) -> Vec<Event> {
+    fn mjai_events(&self, observer: Option<Seat>) -> impl Iterator<Item = Event> + '_ {
         let names = self.players.values().map(|p| p.name.clone()).collect();
-        let mut events = vec![Event::StartGame { names }];
-        events.extend(
+        std::iter::once(Event::StartGame { names }).chain(
             self.events
                 .iter()
-                .map(Event::from)
+                .map(move |e| Event::from_record(e, observer))
                 .filter(|e| !matches!(e, Event::None)),
-        );
+        )
+    }
+
+    fn collect_mjai_events(&self, observer: Option<Seat>) -> Vec<Event> {
+        let mut events = Vec::with_capacity(self.events.len() + 1);
+        events.extend(self.mjai_events(observer));
+        events.shrink_to_fit();
         events
     }
+
+    pub fn to_mjai_events(&self) -> Vec<Event> {
+        self.collect_mjai_events(None)
+    }
+
     pub fn seat_mjai_events(&self, observer: Seat) -> Result<Vec<Event>, ReplayError> {
         if self.check_seat(observer).is_err() {
             return Err(ReplayError::InvalidSeat(observer));
         }
-        Ok(filter_for_seat(&self.to_mjai_events(), observer))
+        Ok(self.collect_mjai_events(Some(observer)))
     }
+
     pub fn to_mjai_jsonl(&self) -> Result<String, ReplayError> {
-        encode_jsonl(&self.to_mjai_events()).map_err(|e| ReplayError::Json(e.to_string()))
+        encode_events(self.mjai_events(None)).map_err(|e| ReplayError::Json(e.to_string()))
     }
 }

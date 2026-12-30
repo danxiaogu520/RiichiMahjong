@@ -2,6 +2,7 @@
 use crate::import::model::RecordWriter;
 
 use serde_json::Value;
+use std::borrow::Cow;
 
 use crate::core::{GameMode, Seat, SeatMap};
 
@@ -28,8 +29,12 @@ pub fn parse_json_bytes(bytes: &[u8]) -> Result<Record, ReplayError> {
 /// Parses a native Riichi City JSON string.
 pub fn parse_json(input: &str) -> Result<Record, ReplayError> {
     let root: Value = serde_json::from_str(input).map_err(|e| ReplayError::Json(e.to_string()))?;
+    parse_value(&root)
+}
+
+pub(super) fn parse_value(root: &Value) -> Result<Record, ReplayError> {
     let payload = if root.get("handRecord").is_some() || root.get("hand_record").is_some() {
-        &root
+        root
     } else if let Some(data) = root.get("data").filter(|v| v.is_object()) {
         data
     } else {
@@ -231,7 +236,7 @@ fn parse_round(
     } = extract_paishan_doras(record)?;
 
     let raw_events = get_events(record)?;
-    let mut parsed_events: Vec<(u64, Option<i64>, Value)> = Vec::with_capacity(raw_events.len());
+    let mut parsed_events = Vec::with_capacity(raw_events.len());
     for ev in raw_events {
         let ev_type = get_u64(ev, &["eventType", "event_type"]).unwrap_or(0);
         let uid = get_i64(ev, &["userId", "user_id"]);
@@ -777,14 +782,16 @@ fn get_events(record: &Value) -> Result<&[Value], ReplayError> {
         .ok_or_else(|| ReplayError::Format("Riichi City round missing `handEventRecord`".into()))
 }
 
-fn parse_event_data(ev: &Value) -> Result<Value, ReplayError> {
+fn parse_event_data(ev: &Value) -> Result<Cow<'_, Value>, ReplayError> {
     match ev.get("data") {
-        None | Some(Value::Null) => Ok(Value::Object(serde_json::Map::new())),
-        Some(Value::String(s)) if s.trim().is_empty() => Ok(Value::Object(serde_json::Map::new())),
-        Some(Value::String(s)) => {
-            serde_json::from_str(s).map_err(|e| ReplayError::Json(format!("event data JSON: {e}")))
+        None | Some(Value::Null) => Ok(Cow::Owned(Value::Object(serde_json::Map::new()))),
+        Some(Value::String(s)) if s.trim().is_empty() => {
+            Ok(Cow::Owned(Value::Object(serde_json::Map::new())))
         }
-        Some(other) => Ok(other.clone()),
+        Some(Value::String(s)) => serde_json::from_str(s)
+            .map(Cow::Owned)
+            .map_err(|e| ReplayError::Json(format!("event data JSON: {e}"))),
+        Some(other) => Ok(Cow::Borrowed(other)),
     }
 }
 

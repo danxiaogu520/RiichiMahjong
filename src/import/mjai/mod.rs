@@ -52,6 +52,7 @@ pub fn from_events(events: Vec<Event>) -> Result<Record, ReplayError> {
     record.source = RecordSource::Mjai;
     record.inferred_rules = true;
     record.players = default_players(mode, names);
+    record.events.reserve(events.len());
     let mut index = None;
 
     for e in events {
