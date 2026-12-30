@@ -60,6 +60,10 @@ This file tracks user-facing changes to `riichi-mahjong`.
   feature still enables this module. Log types, JSON and JSONL formats,
   fingerprints and runner storage interfaces are unchanged.
 - Speed up `Record::view_at` and `view_for` by avoiding per-event rollback copies during one-shot playback.
+- Speed up shanten, effective draw, wait, discard and scoring queries for three- and four-player hands.
+- Reduce the cost of legal moves, bot decisions, full matches, log validation and runner recovery.
+- Reduce copying during record projection, replay streaming and auditing.
+- Speed up Tenhou XML and JSON import, Riichi City JSON import and MJAI import and export.
 - `EfficiencyBot` now breaks shanten ties by unseen effective copies, then
   prefers keeping red fives. Its choices can change for the same input view.
 
