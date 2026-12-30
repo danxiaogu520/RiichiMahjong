@@ -1,10 +1,10 @@
 use crate::core::{
-    Discard, DiscardKind, Discards, GameMode, Hand, KitaTiles, Meld, MeldRef, Melds, Seat, SeatMap,
-    Tile, TileType, Wall,
+    Discard, DiscardKind, GameMode, Hand, KitaTiles, Meld, Melds, Seat, SeatMap, Tile, TileType,
+    Wall,
 };
 use crate::engine::{
     AgariSource, Choice, DiscardRef, EndReason, EndResult, Engine, GameChange, GameMessage,
-    KanProposal, NextStep, PointAccount, RoundContinuation, SubmitStatus, WindowId,
+    KanProposal, NextStep, PointAccount, RoundContinuation, SubmitStatus, VisibleTiles, WindowId,
 };
 
 mod decision;
@@ -37,14 +37,31 @@ enum Turn {
     Kita { seat: Seat, tile: Tile },
 }
 
+// Only the current offer can be claimed. The river length also identifies
+// the declaration index and whether the first-discard abort is possible.
+#[derive(Clone, Copy, Default)]
+struct River {
+    len: usize,
+    last: Option<Tile>,
+}
+
+fn hand_tiles(hand: &Hand) -> VisibleTiles {
+    let mut copies = VisibleTiles::new();
+    for &tile in hand.tiles() {
+        copies.mark(tile);
+    }
+    copies
+}
+
 struct Table {
     mode: GameMode,
     wall: Wall,
     // 在此归属表里，本巡摸牌暂计入持牌。Turn 单独保留实体以核对摸切。
-    hands: SeatMap<Hand>,
+    hands: SeatMap<VisibleTiles>,
     melds: SeatMap<Melds>,
     kita: SeatMap<KitaTiles>,
-    rivers: SeatMap<Discards>,
+    rivers: SeatMap<River>,
+    discarded: VisibleTiles,
     indicators: usize,
     riichi: SeatMap<bool>,
     ippatsu: SeatMap<bool>,
@@ -85,7 +102,8 @@ impl Table {
                 .expect("fresh validated wall has initial deal tiles");
             dealt[usize::from(tile.id())] = true;
         }
-        for hand in hands.values() {
+        let mut held = SeatMap::filled(mode, VisibleTiles::new());
+        for (seat, hand) in hands.iter() {
             if hand.len() != 13 {
                 return Err("initial hand must have thirteen physical tiles");
             }
@@ -93,15 +111,17 @@ impl Table {
                 if !std::mem::take(&mut dealt[usize::from(tile.id())]) {
                     return Err("initial hands duplicate a tile or use an undealt tile");
                 }
+                held[seat].mark(tile);
             }
         }
         Ok(Self {
             mode,
             wall,
-            hands: hands.clone(),
+            hands: held,
             melds: SeatMap::from_fn(mode, |_| Melds::default()),
             kita: SeatMap::from_fn(mode, |_| KitaTiles::default()),
-            rivers: SeatMap::from_fn(mode, |_| Discards::default()),
+            rivers: SeatMap::filled(mode, River::default()),
+            discarded: VisibleTiles::new(),
             indicators: 1,
             riichi: SeatMap::filled(mode, false),
             ippatsu: SeatMap::filled(mode, false),
@@ -144,9 +164,10 @@ impl Table {
         if actual != tile {
             return Err("drawn physical tile differs from wall");
         }
-        self.hands[seat]
-            .insert(tile)
-            .map_err(|_| "draw duplicates a held tile")?;
+        if self.hands[seat].contains(tile) {
+            return Err("draw duplicates a held tile");
+        }
+        self.hands[seat].mark(tile);
         self.turn = Turn::Discard {
             seat,
             drawn: Some(tile),
@@ -178,7 +199,7 @@ impl Table {
             DiscardKind::Tedashi
         };
         let river = &mut self.rivers[seat];
-        if index != river.as_slice().len() || discard.kind != kind || discard.called_by.is_some() {
+        if index != river.len || discard.kind != kind || discard.called_by.is_some() {
             return Err("invalid discard actor, index, kind or initial called_by");
         }
         if let Some(pending) = self.declaration {
@@ -193,10 +214,13 @@ impl Table {
         }
         self.hands[seat]
             .remove(discard.tile)
-            .map_err(|_| "discarded tile not held")?;
-        river
-            .push(discard.to_owned())
-            .map_err(|_| "duplicate discard")?;
+            .ok_or("discarded tile not held")?;
+        if self.discarded.contains(discard.tile) {
+            return Err("duplicate discard");
+        }
+        self.discarded.mark(discard.tile);
+        river.len += 1;
+        river.last = Some(discard.tile);
         self.turn = Turn::Offered(DiscardRef {
             seat,
             discard_index: index,
@@ -260,12 +284,7 @@ impl Table {
         {
             return Err("chi from wrong seat");
         }
-        let river = &mut self.rivers[from];
-        let old = river
-            .as_slice()
-            .get(reference.discard_index)
-            .ok_or("missing called discard")?;
-        if old.tile != called || old.called_by.is_some() {
+        if self.rivers[from].last != Some(called) {
             return Err("called tile or prior owner differs");
         }
         if self.melds[seat].len() != index {
@@ -274,20 +293,13 @@ impl Table {
         for &tile in spent {
             self.hands[seat]
                 .remove(tile)
-                .map_err(|_| "caller did not hold contributed tile")?;
+                .ok_or("caller did not hold contributed tile")?;
         }
         self.melds[seat]
             .push(meld.to_owned())
             .map_err(|_| "invalid meld list")?;
-        river
-            .mark_called(
-                reference.discard_index,
-                MeldRef {
-                    seat,
-                    meld_index: index,
-                },
-            )
-            .map_err(|_| "could not link discard and meld")?;
+        // Appending to the checked meld slot and leaving Turn::Offered
+        // permanently consumes both the meld index and this discard.
         self.turn = if meld.is_kan() {
             Turn::Draw {
                 seat,
@@ -367,7 +379,7 @@ impl Table {
                 if melds.len() == index && &tiles == actual =>
             {
                 for tile in tiles {
-                    hand.remove(tile).map_err(|_| "ankan tile not held")?;
+                    hand.remove(tile).ok_or("ankan tile not held")?;
                 }
                 melds
                     .push(meld.to_owned())
@@ -379,7 +391,7 @@ impl Table {
                 },
                 Meld::Kakan { .. },
             ) if meld_index == index => {
-                hand.remove(tile).map_err(|_| "added tile not held")?;
+                hand.remove(tile).ok_or("added tile not held")?;
                 melds
                     .upgrade_pon_to_kakan(index, tile)
                     .map_err(|_| "invalid pon upgrade")?;
@@ -442,9 +454,7 @@ impl Table {
         if seat != actor || tile != declared {
             return Err("established kita differs from its declaration");
         }
-        self.hands[seat]
-            .remove(tile)
-            .map_err(|_| "kita tile not held")?;
+        self.hands[seat].remove(tile).ok_or("kita tile not held")?;
         self.kita[seat]
             .push(tile)
             .map_err(|_| "invalid established kita")?;
@@ -502,7 +512,7 @@ impl Table {
                 let valid_turn = matches!(
                     self.turn,
                     Turn::Discard { seat: actor, drawn: Some(_) }
-                        if actor == *seat && *declaration == self.rivers[*seat].as_slice().len()
+                        if actor == *seat && *declaration == self.rivers[*seat].len
                 );
                 if !valid_turn
                     || self.declaration.is_some()
@@ -596,7 +606,7 @@ impl Table {
         let mut expected = SeatMap::from_fn(self.mode, |_| None);
         match reason {
             EndReason::Tsumo { winner } => {
-                let mut hand = self.hands[*winner].clone();
+                let mut hand = self.hands[*winner];
                 if let Some(agari) = &result.agari {
                     let _ = hand.remove(agari.winning_tile);
                 }
@@ -604,32 +614,36 @@ impl Table {
             }
             EndReason::Ron { winners, .. } => {
                 for &seat in winners {
-                    expected[seat] = Some(self.hands[seat].clone());
+                    expected[seat] = Some(self.hands[seat]);
                 }
             }
             EndReason::ExhaustiveDraw { tenpai, .. } => {
                 for &seat in self.mode.seats() {
                     if tenpai[seat] {
-                        expected[seat] = Some(self.hands[seat].clone());
+                        expected[seat] = Some(self.hands[seat]);
                     }
                 }
             }
             EndReason::AbortiveDraw(AbortReason::KyuushuKyuuhai { seat }) => {
-                expected[*seat] = Some(self.hands[*seat].clone());
+                expected[*seat] = Some(self.hands[*seat]);
             }
             EndReason::AbortiveDraw(AbortReason::FourRiichi) => {
                 for &seat in self.mode.seats() {
-                    expected[seat] = Some(self.hands[seat].clone());
+                    expected[seat] = Some(self.hands[seat]);
                 }
             }
             EndReason::AbortiveDraw(AbortReason::TripleRon { claimants }) => {
                 for &seat in claimants {
-                    expected[seat] = Some(self.hands[seat].clone());
+                    expected[seat] = Some(self.hands[seat]);
                 }
             }
             EndReason::AbortiveDraw(AbortReason::FourWindDiscards | AbortReason::FourKans) => {}
         }
-        if result.revealed_hands != expected {
+        if result
+            .revealed_hands
+            .iter()
+            .any(|(seat, hand)| hand.as_ref().map(hand_tiles) != expected[seat])
+        {
             return Err("revealed hands differ from actual round hands");
         }
         Ok(())
@@ -725,10 +739,7 @@ impl Table {
                         || self.wall.front() != dealt_tiles + 1
                         || self.last_draw_rinshan
                         || tile == agari.winning_tile.tile_type()
-                        || !self.hands[*winner]
-                            .tiles()
-                            .iter()
-                            .any(|held| held.tile_type() == tile)
+                        || self.hands[*winner].count(tile) == 0
                     {
                         return Err(
                             "alternate scoring tile must come from the dealer's initial hand",
@@ -757,7 +768,7 @@ impl Table {
                 let (source, tile) = match self.turn {
                     Turn::Offered(d) => (
                         AgariSource::Discard(d),
-                        self.rivers[d.seat].as_slice()[d.discard_index].tile,
+                        self.rivers[d.seat].last.ok_or("missing called discard")?,
                     ),
                     Turn::Kan { seat, proposal } => {
                         let source = match proposal {
@@ -1055,13 +1066,14 @@ impl EngineLog {
         let mut engine =
             Engine::new(self.config.clone()).map_err(|e| LogError::invalid(None, e.to_string()))?;
         let mut audit = Audit::new(&self.config);
+        let mut changes = Vec::new();
         let tail = self.walk(|batch| {
-            let actual = engine.submit(batch.message.clone());
-            let field = if &actual.status != batch.status {
+            let status = engine.submit_into(batch.message.clone(), &mut changes);
+            let field = if &status != batch.status {
                 Some("status")
-            } else if actual.changes.as_slice() != batch.changes {
+            } else if changes.as_slice() != batch.changes {
                 Some("changes")
-            } else if &actual.next != batch.next {
+            } else if &engine.next() != batch.next {
                 Some("next")
             } else {
                 None
@@ -1233,6 +1245,72 @@ mod tests {
         assert!(matches!(record.validate(), Err(LogError::InvalidLog {
             message_id: Some(id), ..
         }) if id.raw() == number));
+    }
+
+    #[test]
+    fn four_winds_requires_exactly_one_matching_discard_from_each_seat() {
+        let mut table = offered_table();
+        let mut config = rules();
+        config.play.abortive_draw.four_wind_discards = true;
+        table.rivers = SeatMap::from_fn(table.mode, |seat| River {
+            len: 1,
+            last: TileType::EAST.with_copy(seat.index() as u8),
+        });
+        assert_eq!(
+            table.resolution(&config),
+            Ok(Resolution::Abort(AbortReason::FourWindDiscards))
+        );
+        table.rivers[Seat::SOUTH].len = 2;
+        assert_eq!(table.resolution(&config), Ok(Resolution::Continue));
+        table.rivers[Seat::SOUTH].len = 1;
+        table.rivers[Seat::SOUTH].last = TileType::WEST.with_copy(1);
+        assert_eq!(table.resolution(&config), Ok(Resolution::Continue));
+        table.rivers[Seat::SOUTH] = River::default();
+        assert_eq!(table.resolution(&config), Ok(Resolution::Continue));
+    }
+
+    #[test]
+    fn revealed_hands_require_the_same_physical_copies() {
+        let mut record = complete(false, false, true);
+        record.validate_complete().unwrap();
+        let (id, hand) = record
+            .events
+            .iter_mut()
+            .find_map(|entry| {
+                let LogEntry::MessageProcessed {
+                    message_id,
+                    changes,
+                    ..
+                } = entry
+                else {
+                    return None;
+                };
+                changes.iter_mut().find_map(|change| {
+                    let GameChange::RoundEnded { result, .. } = change else {
+                        return None;
+                    };
+                    let hand = result.revealed_hands.values_mut().flatten().next()?;
+                    Some((*message_id, hand))
+                })
+            })
+            .unwrap();
+        let (held, other) = hand
+            .tiles()
+            .iter()
+            .find_map(|&tile| {
+                let other = (0..4)
+                    .filter_map(|copy| tile.tile_type().with_copy(copy))
+                    .find(|&copy| !hand.contains(copy))?;
+                Some((tile, other))
+            })
+            .unwrap();
+        hand.remove(held).unwrap();
+        hand.insert(other).unwrap();
+        assert_invalid_at(&record, id.raw());
+        assert_eq!(
+            record.seat_history(Seat::EAST).unwrap_err(),
+            record.validate().unwrap_err()
+        );
     }
 
     #[test]

@@ -87,6 +87,15 @@ impl VisibleTiles {
         self.0[tile.tile_type().index()] & (1 << tile.copy_index()) != 0
     }
 
+    #[cfg(feature = "record")]
+    pub fn remove(&mut self, tile: Tile) -> Option<()> {
+        let copies = &mut self.0[tile.tile_type().index()];
+        let bit = 1 << tile.copy_index();
+        let held = *copies & bit != 0;
+        *copies &= !bit;
+        held.then_some(())
+    }
+
     pub fn player(
         &mut self,
         hand: Option<&crate::core::Hand>,
@@ -256,6 +265,12 @@ mod tests {
             let n = expected.iter().filter(|t| t.tile_type() == kind).count() as u8;
             assert_eq!(counts[kind.index()], n);
             assert_eq!(seen.count(kind), n);
+        }
+        #[cfg(feature = "record")]
+        for tile in expected {
+            assert_eq!(seen.remove(tile), Some(()));
+            assert_eq!(seen.remove(tile), None);
+            assert!(!seen.contains(tile));
         }
     }
 
