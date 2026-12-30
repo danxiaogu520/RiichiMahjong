@@ -4,6 +4,24 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ## Unreleased
 
+## [0.3.0](https://github.com/danxiaogu520/RiichiMahjong/releases/tag/v0.3.0) - 2026-12-30
+
+### Migrating from 0.2.x
+
+Set the dependency version to `"0.3"` and keep your existing features.
+
+- Replace `riichi_mahjong::engine_log` with `riichi_mahjong::trace` in imports
+  and qualified paths, for example `use riichi_mahjong::trace::{decode_jsonl, EngineLog};`.
+  Log types, JSON and JSONL formats, fingerprints and runner storage interfaces are unchanged.
+- Add a fallback arm when matching `RecordError` and `VerificationError`.
+  Handle confirmed discrepancies with `VerificationError::Invalid { error, audit }`.
+  `VerificationError::Audit(error)` now means replay failed before producing a report.
+  See the [migration example](https://github.com/danxiaogu520/RiichiMahjong/blob/v0.3.0/src/record/README.md#handling-errors).
+- Validate caller-supplied seats with the checked methods below. Seat rotation,
+  distance, wind and opponent methods now panic on inactive seats in release builds too.
+- Ignored `StepResult` values now trigger a compiler warning. Inspect
+  `step.status` and `step.changes` or explicitly discard the result with `let _ =`.
+
 ### Added
 
 - Check queue capacities and storage attempts with `RunnerConfig::validate()`
@@ -25,7 +43,6 @@ This file tracks user-facing changes to `riichi-mahjong`.
 - Analyze unseen improvements and discard choices with `DrawAnalysis::remaining_improvements_mask`,
   `DrawAnalysis::improvement_paths` and `DiscardAnalysis::discard_reports`.
 - Run self-contained examples for scoring, discards, live games, replay, audit, seat views, recovery and the Tokio runner.
-
 - Compare discards with optional seeded Monte Carlo rollouts from observer-visible data.
 - Adapt `StrategyBot` to placement goals, final-round gaps and bonus payments.
 - Consider legal chi, pon and kan with yaku and shape checks.
@@ -40,25 +57,12 @@ This file tracks user-facing changes to `riichi-mahjong`.
 
 ### Changed
 
-- Ignored `StepResult` values now trigger a compiler warning. Inspect
-  `step.status` and `step.changes` or explicitly discard the result with `let _ =`.
 - `EventTracker::shanten` returns `None` for invalid hand sizes or excluded tiles.
-- **Breaking in 0.3.0**. Match `RecordError` and `VerificationError` with a
-  fallback arm. Record errors distinguish invalid seats, prefix bounds,
-  tracker failures and log conversion failures. For confirmed discrepancies
-  match `VerificationError::Invalid { error, audit }` instead of `Audit(error)`.
-  `Audit` now means replay failed before producing a report. See the
-  [migration example](src/record/README.md#handling-errors).
-- Seat rotation, distance, wind and opponent methods now panic on inactive
-  seats in release builds too. Use the checked methods above for input validation.
+- Record errors distinguish invalid seats, prefix bounds, tracker failures
+  and log conversion failures.
 - `DiscardReport`, `Improvement`, `BotStats` and `EvaluationError` are
   non-exhaustive from their first release. Read fields or destructure with
   `..` and include a wildcard when matching evaluation errors.
-- **Breaking in 0.3.0**. Replace `riichi_mahjong::engine_log` with
-  `riichi_mahjong::trace` in imports and qualified paths. For example, use
-  `use riichi_mahjong::trace::{decode_jsonl, EngineLog};`. The `record`
-  feature still enables this module. Log types, JSON and JSONL formats,
-  fingerprints and runner storage interfaces are unchanged.
 - Speed up `Record::view_at` and `view_for` by avoiding per-event rollback copies during one-shot playback.
 - Speed up shanten, effective draw, wait, discard and scoring queries for three- and four-player hands.
 - Reduce the cost of legal moves, bot decisions, full matches, log validation and runner recovery.
