@@ -25,7 +25,12 @@ impl EventTracker {
     /// Applies a projected single-seat [`SeatVisibleChange`] without needing a wall
     /// (ideal for network clients and `RunnerHandle::watch`).
     pub fn apply_visible_change(&mut self, change: &SeatVisibleChange) -> Result<(), TrackerError> {
-        self.track_event(|tracker| tracker.consume_visible_change(change))
+        let apply = |tracker: &mut Self| tracker.consume_visible_change(change);
+        match change {
+            SeatVisibleChange::TileDrawn { .. } => self.track_draw(apply),
+            SeatVisibleChange::TileDiscarded { seat, .. } => self.track_discard(*seat, apply),
+            _ => self.track_event(apply),
+        }
     }
 
     fn consume_visible_change(&mut self, change: &SeatVisibleChange) -> Result<(), TrackerError> {
@@ -85,7 +90,7 @@ impl EventTracker {
                 seat,
                 discard_index,
                 discard,
-            } => self.apply_tile_discarded(*seat, *discard_index, discard),
+            } => self.apply_tile_discarded(*seat, *discard_index, discard, false),
             SeatVisibleChange::RiichiEstablished {
                 seat,
                 kind,

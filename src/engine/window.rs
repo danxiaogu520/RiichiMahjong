@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::core::{GameMode, Response, Seat};
+use crate::core::{Response, Seat};
 use crate::rules::{GameConfig, RonClaims};
 
 use super::state::{RejectReason, ResponseSlot, ResponseWindow};
@@ -43,88 +43,81 @@ fn call_priority(response: &Response) -> u8 {
     }
 }
 
-/// Equal-priority ties resolve in turn order from the source seat. In valid physical games at most one seat can pon/kan.
-fn best_call(window: &ResponseWindow, source: Seat, mode: GameMode) -> Option<(Seat, &Response)> {
-    let mut best = None;
+// Keep winners on the stack until a caller actually requests an owned
+// resolution. At most three seats can answer the same offer.
+enum Settled<'a> {
+    Pass,
+    Call(Seat, &'a Response),
+    Ron { seats: [Seat; 3], count: usize },
+}
+
+fn settled<'a>(
+    window: &'a ResponseWindow,
+    source: Seat,
+    config: &GameConfig,
+) -> Option<Settled<'a>> {
+    let mode = config.mode;
+    if !mode.contains_seat(source) || window.slots.mode() != mode || window.facts.mode() != mode {
+        return None;
+    }
+    let mut seats = [source; 3];
+    let mut count = 0;
+    let mut pending_ron = 0;
     let mut priority = 0;
+    let mut call = None;
+
+    // Visit nearest first. The first call at the highest priority wins
+    // ties. If that call is still pending, only a ron can settle the window.
     for seat in mode.opponents_in_order(source) {
-        if let ResponseSlot::Locked(response) = &window.slots[seat] {
-            let rank = call_priority(response);
-            if rank > priority {
-                best = Some((seat, response));
-                priority = rank;
+        match &window.slots[seat] {
+            ResponseSlot::Ineligible => {}
+            ResponseSlot::Locked(Response::Ron) => {
+                seats[count] = seat;
+                count += 1;
+            }
+            ResponseSlot::Locked(response) => {
+                let rank = call_priority(response);
+                if rank > priority {
+                    priority = rank;
+                    call = Some((seat, response));
+                }
+            }
+            ResponseSlot::Pending { options } => {
+                let mut can_ron = false;
+                for option in options {
+                    can_ron |= *option == Response::Ron;
+                    let rank = call_priority(option);
+                    if rank > priority {
+                        priority = rank;
+                        call = None;
+                    }
+                }
+                if can_ron {
+                    // Only a nearer locked ron under head bump can make
+                    // this choice irrelevant, subject to triple ron below.
+                    if count == 0 || config.play.ron == RonClaims::Multiple {
+                        return None;
+                    }
+                    pending_ron += 1;
+                }
             }
         }
     }
-    best
+    if count != 0 {
+        if config.play.abortive_draw.triple_ron && count + pending_ron == 3 && pending_ron > 0 {
+            return None;
+        }
+        return Some(Settled::Ron { seats, count });
+    }
+    if priority == 0 {
+        Some(Settled::Pass)
+    } else {
+        call.map(|(seat, response)| Settled::Call(seat, response))
+    }
 }
 
 pub fn can_close_early(window: &ResponseWindow, source_seat: Seat, config: &GameConfig) -> bool {
-    let mode = config.mode;
-    if !mode.contains_seat(source_seat)
-        || window.slots.mode() != mode
-        || window.facts.mode() != mode
-    {
-        return false;
-    }
-    let order = mode.opponents_in_order(source_seat);
-    let mut nearest_ron = None;
-    let mut locked_ron = 0;
-    let mut pending_ron = 0;
-    let mut first_pending_ron = None;
-
-    for (distance, &seat) in order.as_slice().iter().enumerate() {
-        match &window.slots[seat] {
-            ResponseSlot::Locked(Response::Ron) => {
-                nearest_ron.get_or_insert(distance);
-                locked_ron += 1;
-            }
-            ResponseSlot::Pending { options } if options.contains(&Response::Ron) => {
-                first_pending_ron.get_or_insert(distance);
-                pending_ron += 1;
-            }
-            _ => {}
-        }
-    }
-
-    if let Some(pending) = first_pending_ron {
-        if config.play.abortive_draw.triple_ron && locked_ron + pending_ron == 3 {
-            return false;
-        }
-        match (config.play.ron, nearest_ron) {
-            (_, None) | (RonClaims::Multiple, _) => return false,
-            (RonClaims::HeadBump, Some(locked)) if pending < locked => return false,
-            _ => {}
-        }
-    }
-    if nearest_ron.is_some() {
-        return true;
-    }
-
-    let best = best_call(window, source_seat, mode);
-    for &seat in order.as_slice() {
-        let ResponseSlot::Pending { options } = &window.slots[seat] else {
-            continue;
-        };
-        for option in options {
-            let rank = call_priority(option);
-            if rank == 0 {
-                continue;
-            }
-            let Some((current_seat, current)) = best else {
-                return false;
-            };
-            let current_rank = call_priority(current);
-            if rank > current_rank
-                || (rank == current_rank
-                    && seat.distance_from_in(source_seat, mode)
-                        < current_seat.distance_from_in(source_seat, mode))
-            {
-                return false;
-            }
-        }
-    }
-    true
+    settled(window, source_seat, config).is_some()
 }
 
 /// Returns `None` for a pending or mode-incompatible window.
@@ -134,42 +127,32 @@ pub fn resolve_window(
     source_seat: Seat,
     config: &GameConfig,
 ) -> Option<WindowResolution> {
-    if !can_close_early(window, source_seat, config) {
-        return None;
-    }
-    let mode = config.mode;
-    let mut winners: Vec<_> = mode
-        .opponents_in_order(source_seat)
-        .into_iter()
-        .filter(|&seat| matches!(window.slots[seat], ResponseSlot::Locked(Response::Ron)))
-        .collect();
-
-    if config.play.abortive_draw.triple_ron {
-        if let [a, b, c] = winners.as_slice() {
-            return Some(WindowResolution::TripleRon {
-                claimants: [*a, *b, *c],
-            });
-        }
-    }
-    if !winners.is_empty() {
-        if config.play.ron == RonClaims::HeadBump {
-            winners.truncate(1);
-        }
-        return Some(WindowResolution::Ron { winners });
-    }
-    Some(match best_call(window, source_seat, mode) {
-        Some((seat, response)) => WindowResolution::Call {
+    Some(match settled(window, source_seat, config)? {
+        Settled::Pass => WindowResolution::None,
+        Settled::Call(seat, response) => WindowResolution::Call {
             seat,
             response: response.to_owned(),
         },
-        None => WindowResolution::None,
+        Settled::Ron { seats, count: 3 } if config.play.abortive_draw.triple_ron => {
+            WindowResolution::TripleRon { claimants: seats }
+        }
+        Settled::Ron { seats, count } => {
+            let n = if config.play.ron == RonClaims::HeadBump {
+                1
+            } else {
+                count
+            };
+            WindowResolution::Ron {
+                winners: seats[..n].to_vec(),
+            }
+        }
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::{SeatMap, TileType};
+    use crate::core::{GameMode, SeatMap, TileType};
     use crate::engine::test_support::tile;
     use crate::engine::{ResponseFacts, WindowId};
     use crate::rules::GameLength;

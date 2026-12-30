@@ -1,6 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::core::{CoreError, Suit, Tile};
+use crate::core::{CoreError, Tile, TileType};
 
 /// Custom set of physical tiles across `0..=135` (compact, `Copy`, and `const`-constructible).
 /// Serializes as a strictly ascending, deduplicated `Vec<Tile>`.
@@ -121,15 +121,11 @@ impl AkaDora {
         match self {
             Self::Disabled => false,
             Self::RedFives { man, pin, sou } => {
-                let kind = tile.tile_type();
-                if !kind.is_number() || kind.ordinal() != 5 {
-                    return false;
-                }
-                let limit = match kind.suit() {
-                    Suit::Man => man,
-                    Suit::Pin => pin,
-                    Suit::Sou => sou,
-                    _ => 0,
+                let limit = match tile.tile_type() {
+                    TileType::MAN_5 => man,
+                    TileType::PIN_5 => pin,
+                    TileType::SOU_5 => sou,
+                    _ => return false,
                 };
                 tile.copy_index() < limit
             }

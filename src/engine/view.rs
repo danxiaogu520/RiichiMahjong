@@ -101,7 +101,7 @@ impl PlayerView {
         )
     }
 
-    fn visible_set(&self) -> Option<VisibleTiles> {
+    pub(crate) fn visible_set(&self) -> Option<VisibleTiles> {
         let round = self.round.as_ref()?;
         let mut seen = VisibleTiles::new();
         for (seat, player) in round.players.iter() {

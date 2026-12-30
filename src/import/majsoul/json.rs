@@ -26,8 +26,12 @@ pub fn parse_json_bytes(bytes: &[u8]) -> Result<Record, ReplayError> {
 /// Parses a decoded Mahjong Soul JSON string.
 pub fn parse_json(input: &str) -> Result<Record, ReplayError> {
     let root: Value = serde_json::from_str(input).map_err(|e| ReplayError::Json(e.to_string()))?;
-    let meta = extract_json_meta(&root);
-    let list = locate_action_list(&root).ok_or_else(|| {
+    parse_value(&root)
+}
+
+pub(in crate::import) fn parse_value(root: &Value) -> Result<Record, ReplayError> {
+    let meta = extract_json_meta(root);
+    let list = locate_action_list(root).ok_or_else(|| {
         ReplayError::Format(
             "expected majsoul JSON action array or object containing `actions`/`records`".into(),
         )

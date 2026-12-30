@@ -72,7 +72,7 @@ pub fn options(state: &GameState, window_id: WindowId, seat: Seat) -> Option<Cho
 /// Deduplicate physical tiles shared by discards, melds and pending offers.
 /// Each tile type uses four bits, one per physical copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct VisibleTiles([u8; 34]);
+pub(crate) struct VisibleTiles([u8; 34]);
 
 impl VisibleTiles {
     pub fn new() -> Self {
@@ -85,6 +85,15 @@ impl VisibleTiles {
 
     pub fn contains(&self, tile: Tile) -> bool {
         self.0[tile.tile_type().index()] & (1 << tile.copy_index()) != 0
+    }
+
+    #[cfg(feature = "record")]
+    pub fn remove(&mut self, tile: Tile) -> Option<()> {
+        let copies = &mut self.0[tile.tile_type().index()];
+        let bit = 1 << tile.copy_index();
+        let held = *copies & bit != 0;
+        *copies &= !bit;
+        held.then_some(())
     }
 
     pub fn player(
@@ -112,7 +121,7 @@ impl VisibleTiles {
         }
     }
 
-    pub fn offer(&mut self, offer: Offer) {
+    pub(super) fn offer(&mut self, offer: Offer) {
         if let OfferKind::Ankan(tiles) = offer.kind {
             for tile in tiles {
                 self.mark(tile);
@@ -256,6 +265,12 @@ mod tests {
             let n = expected.iter().filter(|t| t.tile_type() == kind).count() as u8;
             assert_eq!(counts[kind.index()], n);
             assert_eq!(seen.count(kind), n);
+        }
+        #[cfg(feature = "record")]
+        for tile in expected {
+            assert_eq!(seen.remove(tile), Some(()));
+            assert_eq!(seen.remove(tile), None);
+            assert!(!seen.contains(tile));
         }
     }
 

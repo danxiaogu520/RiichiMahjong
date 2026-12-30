@@ -8,7 +8,7 @@ use crate::engine::legality::{
 };
 
 impl EventTracker {
-    fn legality_table<'a>(&'a self, round: &'a TrackedRound) -> LegalityTable<'a> {
+    pub(super) fn legality_table<'a>(&'a self, round: &'a TrackedRound) -> LegalityTable<'a> {
         LegalityTable {
             config: &self.config,
             points: &self.points,
@@ -204,6 +204,20 @@ impl EventTracker {
         seat: Seat,
         offer: Offer,
     ) -> Option<ResponseEvaluation> {
+        let view = Self::response_view(round, seat, offer)?;
+        Some(legal_seat_responses(
+            &self.legality_table(round),
+            seat,
+            &view,
+            offer,
+        ))
+    }
+
+    pub(super) fn response_view(
+        round: &TrackedRound,
+        seat: Seat,
+        offer: Offer,
+    ) -> Option<SeatHandView<'_>> {
         if seat == offer.seat {
             return None;
         }
@@ -211,12 +225,7 @@ impl EventTracker {
         if let Some(states) = &round.pre_commit_riichi {
             view.riichi = states[seat];
         }
-        Some(legal_seat_responses(
-            &self.legality_table(round),
-            seat,
-            &view,
-            offer,
-        ))
+        Some(view)
     }
 
     pub(super) fn offer(&self, round: &TrackedRound) -> Option<Offer> {

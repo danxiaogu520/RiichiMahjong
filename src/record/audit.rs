@@ -300,68 +300,50 @@ impl Record {
                                 false
                             }
                         };
-                        if let Some(options) = tracker.legal_actions(seat) {
-                            let matches_discard = |t: Tile| {
-                                if !pai.matches_tile(t, aka) {
-                                    return false;
-                                }
-                                let state = tracker.round().expect("legal actions require a round");
-                                match &state.turn {
-                                    TrackedTurn::AfterDraw {
-                                        drawn_tile,
-                                        rinshan,
-                                        ..
-                                    } => match tsumogiri {
-                                        Some(true) => Some(t) == *drawn_tile,
-                                        Some(false)
-                                            if !tracker
-                                                .deals_initial_fourteen(state, seat, *rinshan) =>
-                                        {
-                                            Some(t) != *drawn_tile
-                                        }
-                                        _ => true,
-                                    },
-                                    _ => *tsumogiri != Some(true),
-                                }
-                            };
+                        let matches_discard = |t: Tile| {
+                            if !pai.matches_tile(t, aka) {
+                                return false;
+                            }
+                            let state = tracker.round().expect("legal discards require a round");
+                            match &state.turn {
+                                TrackedTurn::AfterDraw {
+                                    drawn_tile,
+                                    rinshan,
+                                    ..
+                                } => match tsumogiri {
+                                    Some(true) => Some(t) == *drawn_tile,
+                                    Some(false)
+                                        if !tracker
+                                            .deals_initial_fourteen(state, seat, *rinshan) =>
+                                    {
+                                        Some(t) != *drawn_tile
+                                    }
+                                    _ => true,
+                                },
+                                _ => *tsumogiri != Some(true),
+                            }
+                        };
+                        let label = if is_riichi {
+                            "riichi discard"
+                        } else {
+                            "discard"
+                        };
+                        if let Some(legal) =
+                            tracker.matches_discard(seat, is_riichi, matches_discard)
+                        {
                             discards_checked += 1;
-                            if is_riichi {
-                                riichi_checked += 1;
-                                let legal = options
-                                    .iter()
-                                    .any(|a| matches!(a, Action::Riichi(t) if matches_discard(*t)));
-                                if !legal {
-                                    warnings.push(LegalityWarning {
-                                            round_index,
-                                            event_index,
-                                            detail: format!(
-                                                "riichi discard `{pai:?}` by {seat:?} not in legal actions"
-                                            ),
-                                        });
-                                }
-                            } else {
-                                let legal = options.iter().any(
-                                    |a| matches!(a, Action::Discard(t) if matches_discard(*t)),
-                                );
-                                if !legal {
-                                    warnings.push(LegalityWarning {
-                                        round_index,
-                                        event_index,
-                                        detail: format!(
-                                            "discard `{pai:?}` by {seat:?} not in legal actions"
-                                        ),
-                                    });
-                                }
+                            riichi_checked += usize::from(is_riichi);
+                            if !legal {
+                                warnings.push(LegalityWarning {
+                                    round_index,
+                                    event_index,
+                                    detail: format!(
+                                        "{label} `{pai:?}` by {seat:?} not in legal actions"
+                                    ),
+                                });
                             }
                         } else {
-                            gaps.push(gap(
-                                seat,
-                                if is_riichi {
-                                    "riichi discard"
-                                } else {
-                                    "discard"
-                                },
-                            ));
+                            gaps.push(gap(seat, label));
                         }
                     }
                     Event::Chi {
@@ -525,8 +507,9 @@ impl Record {
                     _ => {}
                 }
 
+                // An error aborts the audit and drops its private tracker.
                 tracker
-                    .apply_observation(event)
+                    .consume_observation(event)
                     .map_err(|source| RecordError::AtEvent {
                         round_index,
                         event_index,

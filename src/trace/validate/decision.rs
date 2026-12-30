@@ -1,4 +1,4 @@
-use crate::core::{SeatMap, Suit};
+use crate::core::{SeatMap, Suit, Tile};
 use crate::rules::{GameConfig, RonClaims};
 
 use super::{
@@ -166,13 +166,13 @@ impl Table {
                 }
             }
             Response::Chi { .. } | Response::Pon { .. } | Response::Minkan { .. } => {
-                let Turn::Offered(reference) = self.turn else {
+                let Turn::Offered(_) = self.turn else {
                     return Err("call on a non-discard proposal");
                 };
                 if self.riichi[seat] || self.wall.live_remaining() == 0 {
                     return Err("locked open call after riichi or on the final discard");
                 }
-                let called = self.rivers[source].as_slice()[reference.discard_index].tile;
+                let called = self.rivers[source].last.ok_or("missing called discard")?;
                 let (meld, spent): (Meld, &[_]) = match response {
                     Response::Chi { tiles }
                         if self.mode.allows_chi() && seat == source.next_in(self.mode) =>
@@ -241,12 +241,13 @@ impl Table {
                 RonClaims::Multiple => claims,
             }));
         }
-        let Turn::Offered(reference) = self.turn else {
+        let Turn::Offered(_) = self.turn else {
             return Ok(Resolution::Continue);
         };
         let abort = &config.play.abortive_draw;
-        let offered = self.rivers[source].as_slice()[reference.discard_index]
-            .tile
+        let offered = self.rivers[source]
+            .last
+            .ok_or("missing called discard")?
             .tile_type();
         if abort.four_wind_discards
             && offered.suit() == Suit::Wind
@@ -255,7 +256,7 @@ impl Table {
             && self
                 .rivers
                 .values()
-                .all(|r| matches!(r.as_slice(), [d] if d.tile.tile_type() == offered))
+                .all(|r| r.len == 1 && r.last.map(Tile::tile_type) == Some(offered))
         {
             return Ok(Resolution::Abort(AbortReason::FourWindDiscards));
         }

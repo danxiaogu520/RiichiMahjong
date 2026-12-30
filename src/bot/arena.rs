@@ -74,6 +74,7 @@ pub fn evaluate(
     let n = mode.player_count();
     let initial = Engine::new(config.clone()).map_err(EvaluationError::InvalidRules)?;
     let mut stats = vec![BotStats::default(); n];
+    let mut changes = Vec::new();
     let mut seeds = Stream(seed);
     for _ in 0..cycles {
         let seed = seeds.next();
@@ -119,24 +120,26 @@ pub fn evaluate(
                     }
                     NextStep::Finished => unreachable!("GameEnded terminates the match"),
                 };
-                let step = game.submit(msg);
-                if matches!(step.status, SubmitStatus::Rejected(_)) {
+                if matches!(
+                    game.submit_into(msg, &mut changes),
+                    SubmitStatus::Rejected(_)
+                ) {
                     return Err(EvaluationError::IllegalChoice(actor.expect("valid wall")));
                 }
-                for change in step.changes {
+                for change in &changes {
                     match change {
                         GameChange::RoundEnded { reason, .. } => {
                             for s in &mut stats {
                                 s.rounds += 1;
                             }
                             match reason {
-                                EndReason::Tsumo { winner } => stats[slot(winner)].wins += 1,
+                                EndReason::Tsumo { winner } => stats[slot(*winner)].wins += 1,
                                 EndReason::Ron {
                                     winners,
                                     source_seat,
                                 } => {
-                                    stats[slot(source_seat)].deal_ins += 1;
-                                    for seat in winners {
+                                    stats[slot(*source_seat)].deal_ins += 1;
+                                    for &seat in winners {
                                         stats[slot(seat)].wins += 1;
                                     }
                                 }

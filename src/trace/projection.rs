@@ -500,14 +500,36 @@ fn project_batch(
             }
         }
         if let Some(change) = project_change(change, observer) {
+            // Keep private batches allocation-free. A visible change can be
+            // as large as a settlement, so avoid growing the batch in steps.
+            if visible.is_empty() {
+                visible.reserve_exact(changes.len());
+            }
             visible.push(change);
         }
     }
     Ok(visible)
 }
 
+impl GameChange {
+    // Recovery only needs to know which seat cursors advance. Apply the
+    // same privacy rules without allocating a projection for an old round.
+    pub(crate) fn is_visible_to(&self, observer: Seat) -> bool {
+        match self {
+            Self::RoundStarted { initial_hands, .. } => initial_hands.get(observer).is_some(),
+            Self::ResponseLocked { seat, .. } | Self::FuritenChanged { seat, .. } => {
+                *seat == observer
+            }
+            _ => true,
+        }
+    }
+}
+
 pub(crate) fn project_change(change: &GameChange, observer: Seat) -> Option<SeatVisibleChange> {
     use SeatVisibleChange as V;
+    if !change.is_visible_to(observer) {
+        return None;
+    }
     Some(match change {
         GameChange::RoundStarted {
             round_wind,
@@ -523,7 +545,7 @@ pub(crate) fn project_change(change: &GameChange, observer: Seat) -> Option<Seat
             honba: *honba,
             points: *points,
             riichi_sticks: *riichi_sticks,
-            hand: initial_hands.get(observer)?.clone(),
+            hand: initial_hands[observer].clone(),
             concealed_counts: SeatMap::from_fn(initial_hands.mode(), |s| initial_hands[s].len()),
             initial_dora_indicator: *initial_dora_indicator,
         },
@@ -552,16 +574,11 @@ pub(crate) fn project_change(change: &GameChange, observer: Seat) -> Option<Seat
             window_id,
             seat,
             response,
-        } => {
-            if *seat != observer {
-                return None;
-            }
-            V::ResponseLocked {
-                window_id: *window_id,
-                seat: *seat,
-                response: response.to_owned(),
-            }
-        }
+        } => V::ResponseLocked {
+            window_id: *window_id,
+            seat: *seat,
+            response: response.to_owned(),
+        },
         GameChange::RiichiDeclared { seat, declaration } => V::RiichiDeclared {
             seat: *seat,
             declaration: *declaration,
@@ -576,15 +593,10 @@ pub(crate) fn project_change(change: &GameChange, observer: Seat) -> Option<Seat
             declaration: *declaration,
         },
         GameChange::IppatsuEnded { seat } => V::IppatsuEnded { seat: *seat },
-        GameChange::FuritenChanged { seat, furiten } => {
-            if *seat != observer {
-                return None;
-            }
-            V::FuritenChanged {
-                seat: *seat,
-                furiten: *furiten,
-            }
-        }
+        GameChange::FuritenChanged { seat, furiten } => V::FuritenChanged {
+            seat: *seat,
+            furiten: *furiten,
+        },
         GameChange::ChiPonEstablished {
             seat,
             meld_index,
@@ -652,18 +664,22 @@ impl EngineLog {
         if !self.config.mode.contains_seat(observer) {
             return Err(LogError::InvalidSeat(observer));
         }
-        let mut updates = Vec::new();
+        let mut updates = Vec::with_capacity(self.events.len() / 2);
         let mut cursor = SeatCursor::default();
-        self.walk(|batch| {
-            let changes = try_project_changes(batch.changes, observer, self.config.mode)?;
+        // Validation has already checked pairing and contiguous IDs. The
+        // last unprocessed receipt, if present, cannot produce an update.
+        for pair in self.events.as_chunks::<2>().0 {
+            let LogEntry::MessageProcessed { changes, .. } = &pair[1] else {
+                unreachable!("validated message pair")
+            };
+            let changes = try_project_changes(changes, observer, self.config.mode)?;
             if !changes.is_empty() {
                 cursor = cursor
                     .next()
                     .ok_or_else(|| LogError::invalid(None, "seat cursor exhausted"))?;
                 updates.push(SeatHistoryUpdate { cursor, changes });
             }
-            Ok(())
-        })?;
+        }
         Ok(updates)
     }
 

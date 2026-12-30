@@ -133,7 +133,7 @@ impl Event {
     }
 
     pub fn from_json_line(line: &str) -> Result<Self, MjaiError> {
-        serde_json::from_str(line).map_err(|e| MjaiError::Json {
+        super::codec::decode_event(line).map_err(|e| MjaiError::Json {
             line: None,
             detail: e.to_string(),
         })

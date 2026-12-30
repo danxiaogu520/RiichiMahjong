@@ -24,7 +24,7 @@ impl TileFace {
 impl ArchivedLog {
     pub fn to_record(&self) -> Result<Record, RecordError> {
         self.validate()?;
-        let mut record = self.log.to_record()?;
+        let mut record = self.log.record_from_validated()?;
         record.game_id.clone_from(&self.metadata.game_id);
         record.rule_label.clone_from(&self.metadata.title);
         if let Some(names) = &self.metadata.player_names {
@@ -40,15 +40,32 @@ impl EngineLog {
     /// Convert committed messages only. An unprocessed trailing receipt is not a game action.
     pub fn to_record(&self) -> Result<Record, RecordError> {
         self.validate()?;
+        self.record_from_validated()
+    }
+
+    fn record_from_validated(&self) -> Result<Record, RecordError> {
         let mut out = Record::new(self.config.clone());
         out.source = RecordSource::Engine;
-        let mut index = 0;
-        for pair in self.events.as_chunks::<2>().0 {
+        let batches = self.events.as_chunks::<2>().0.iter().map(|pair| {
             let [LogEntry::MessageReceived { message, .. }, LogEntry::MessageProcessed { changes, .. }] =
                 pair
             else {
                 unreachable!("validated pair")
             };
+            (message, changes)
+        });
+        // Most changes produce one observation. Each round can also have
+        // a separate win per opponent and a round-end marker.
+        let capacity = batches
+            .clone()
+            .map(|(message, changes)| {
+                let opening = !changes.is_empty() && matches!(message, GameMessage::Wall { .. });
+                changes.len() + usize::from(opening) * self.config.mode.player_count()
+            })
+            .sum();
+        out.events.reserve(capacity);
+        let mut index = 0;
+        for (message, changes) in batches {
             for change in changes {
                 if let GameChange::RoundStarted { initial_hands, .. } = change {
                     let GameMessage::Wall { wall, .. } = message else {
@@ -105,6 +122,7 @@ impl Record {
     ) -> Result<Self, RecordError> {
         let mut record = Self::for_seat(config, observer)?;
         record.source = RecordSource::Engine;
+        record.events.reserve(changes.len());
         for change in changes {
             record.push_visible(change)?;
         }

@@ -1,5 +1,6 @@
 //! Small synchronous policies for examples, tests and local games.
 //! All inputs are already seat-filtered. Policies never submit or mutate the game.
+use crate::algorithm::TileMask;
 use crate::core::{Action, Response};
 use crate::engine::{Choice, LegalOptions, PlayerView};
 use std::cmp::Reverse;
@@ -49,9 +50,17 @@ impl EfficiencyBot {
     pub fn choose(&self, view: &PlayerView) -> Option<Choice> {
         simple(view, |actions| {
             let analysis = view.discard_analysis()?;
-            let unseen = view.remaining_invisible()?;
-            // Red and regular copies share a shape score but differ on ties.
-            let mut scores = [None; 34];
+            let best = analysis.best_discards(offered_discards(actions));
+            // Only different kinds need a comparison of unseen copies.
+            let mut widths = [0; 34];
+            if best.len() > 1 {
+                let unseen = view.remaining_invisible()?;
+                for kind in best {
+                    widths[kind.index()] = analysis
+                        .after_discard(kind)?
+                        .remaining_ukeire_count(&unseen);
+                }
+            }
             actions
                 .iter()
                 .filter_map(|action| {
@@ -59,19 +68,13 @@ impl EfficiencyBot {
                         return None;
                     };
                     let kind = tile.tile_type();
-                    let score = match scores[kind.index()] {
-                        Some(score) => score,
-                        None => {
-                            let child = analysis.after_discard(kind)?;
-                            let score = (
-                                child.shanten(),
-                                Reverse(child.remaining_ukeire_count(&unseen)),
-                            );
-                            scores[kind.index()] = Some(score);
-                            score
-                        }
-                    };
-                    let key = (score, view.config.agari.aka_dora.is_aka(*tile));
+                    if !best.contains(kind) {
+                        return None;
+                    }
+                    let key = (
+                        Reverse(widths[kind.index()]),
+                        view.config.agari.is_aka(*tile),
+                    );
                     Some((key, action))
                 })
                 .min_by_key(|(key, _)| *key)
@@ -80,11 +83,22 @@ impl EfficiencyBot {
     }
 }
 
+fn offered_discards(actions: &[Action]) -> TileMask {
+    let mut offered = TileMask::EMPTY;
+    for action in actions {
+        if let Action::Discard(tile) = action {
+            offered.insert(tile.tile_type());
+        }
+    }
+    offered
+}
+
 fn simple<'a>(
     view: &'a PlayerView,
     discard: impl FnOnce(&'a [Action]) -> Option<&'a Action>,
 ) -> Option<Choice> {
     match &view.options {
+        LegalOptions::Actions(a) if a.len() == 1 => Some(Choice::Action(a[0].clone())),
         LegalOptions::Actions(a) => a
             .iter()
             .find(|a| matches!(a, Action::Tsumo))

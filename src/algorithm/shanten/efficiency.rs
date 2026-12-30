@@ -93,23 +93,27 @@ impl DrawAnalysis {
     ) {
         // Even a theoretically equal or narrower wait can have more unseen copies.
         let candidates = pool.available.difference(self.ukeire_mask());
-        self.visit_swaps(candidates, |draw, discard, _, mask| {
-            let mut ukeire = mask & pool.available;
-            let remaining_count = pool.count(ukeire) - u16::from(ukeire.contains(draw));
-            if remaining_count <= baseline {
-                return false;
-            }
-            if pool.counts[draw.index()] == 1 {
-                ukeire.remove(draw);
-            }
-            visit(Improvement {
-                draw,
-                discard,
-                ukeire,
-                remaining_count,
-                gain: remaining_count - baseline,
-            })
-        });
+        self.visit_swaps(
+            candidates,
+            |_| TileMask::EMPTY,
+            |draw, discard, _, mask| {
+                let mut ukeire = mask & pool.available;
+                let remaining_count = pool.count(ukeire) - u16::from(ukeire.contains(draw));
+                if remaining_count <= baseline {
+                    return false;
+                }
+                if pool.counts[draw.index()] == 1 {
+                    ukeire.remove(draw);
+                }
+                visit(Improvement {
+                    draw,
+                    discard,
+                    ukeire,
+                    remaining_count,
+                    gain: remaining_count - baseline,
+                })
+            },
+        );
     }
 }
 

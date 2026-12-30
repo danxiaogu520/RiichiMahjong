@@ -26,6 +26,7 @@ pub use legality::{
     action_window, agari_context, deduplicate_actions, deduplicate_responses, forbidden_after_call,
     is_tenpai, response_window,
 };
+pub(crate) use query::VisibleTiles;
 pub use query::{next_step, options, remaining_invisible, try_next_step, visible_tiles};
 pub(crate) use state::{read_kyoku, read_round_wind};
 pub use state::{

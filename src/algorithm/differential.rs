@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::shanten::reference as distance_ref;
-use super::shape::{is_complete_with, is_kokushi_with, reference as shape_ref, visit_candidates};
+use super::shape::{is_complete_with, kokushi_pair, reference as shape_ref, visit_candidates};
 use super::test_support::hand;
 use super::*;
 use crate::core::{GameMode, TileSet, TileType};
@@ -35,10 +35,11 @@ fn check_shapes(counts: &TileCounts) {
         );
         assert_eq!(is_complete_with(counts, tile), !expected.is_empty());
         assert_eq!(
-            is_kokushi_with(counts, tile),
-            expected
-                .iter()
-                .any(|c| matches!(c.shape, AgariShape::Kokushi { .. }))
+            kokushi_pair(counts, tile),
+            expected.iter().find_map(|c| match c.shape {
+                AgariShape::Kokushi { pair } => Some(pair),
+                _ => None,
+            })
         );
 
         // Public sort/dedup must not hide duplicate visits in the internal
@@ -259,6 +260,56 @@ fn random_hand(state: &mut u64, length: usize, tile_set: TileSet) -> TileCounts 
         counts[usize::from(deck[i] / 4)] += 1;
     }
     TileCounts::from_array(counts).unwrap()
+}
+
+#[test]
+fn effective_draws_and_restricted_discards_match_individual_queries() {
+    let mut seed = 0x73ac_e5e1_3d9a_a24b;
+    for tile_set in [TileSet::FourPlayer, TileSet::ThreePlayer] {
+        for length in [1, 4, 7, 10, 13] {
+            for _ in 0..256 {
+                let counts = random_hand(&mut seed, length, tile_set);
+                let distance = shanten(&counts, tile_set);
+                let mut expected = TileMask::EMPTY;
+                for draw in tile_set.tile_types() {
+                    let mut drawn = counts;
+                    if drawn.add(draw).is_some() && shanten(&drawn, tile_set) < distance {
+                        expected.insert(draw);
+                    }
+                }
+                assert_eq!(
+                    ukeire_mask(&counts, tile_set),
+                    expected,
+                    "{tile_set:?} {counts}"
+                );
+
+                let counts = random_hand(&mut seed, length + 1, tile_set);
+                let analysis = DiscardAnalysis::new(&counts, tile_set).unwrap();
+                let offered = TileMask::from_low_bits(seed);
+                let mut best = i8::MAX;
+                let mut expected = TileMask::EMPTY;
+                for kind in offered {
+                    let mut after = counts;
+                    if after.remove(kind).is_none() {
+                        continue;
+                    }
+                    let distance = shanten(&after, tile_set);
+                    if distance < best {
+                        best = distance;
+                        expected = TileMask::EMPTY;
+                    }
+                    if distance == best {
+                        expected.insert(kind);
+                    }
+                }
+                assert_eq!(
+                    analysis.best_discards(offered),
+                    expected,
+                    "{tile_set:?} {counts}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

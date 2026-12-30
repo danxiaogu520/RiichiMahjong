@@ -1,4 +1,4 @@
-use super::{shanten, TileCounts, TileMask};
+use super::{shanten, ukeire_mask, TileCounts, TileMask};
 use crate::core::{TileSet, TileType};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -168,7 +168,7 @@ pub(crate) struct CandidateRef<'a> {
 }
 
 impl CandidateRef<'_> {
-    fn into_owned(self) -> AgariCandidate {
+    pub(super) fn into_owned(self) -> AgariCandidate {
         let shape = match self.shape {
             ShapeRef::Standard { pair, groups } => AgariShape::Standard {
                 pair,
@@ -184,8 +184,21 @@ impl CandidateRef<'_> {
     }
 }
 
-const LANES: [u64; 4] = [0x1ff, 0x1ff << 9, 0x1ff << 18, 0x7f << 27];
-const ORPHANS: u64 = 0x101 | (0x101 << 9) | (0x101 << 18) | (0x7f << 27);
+pub(super) const ORPHANS: [TileType; 13] = [
+    TileType::MAN_1,
+    TileType::MAN_9,
+    TileType::PIN_1,
+    TileType::PIN_9,
+    TileType::SOU_1,
+    TileType::SOU_9,
+    TileType::EAST,
+    TileType::SOUTH,
+    TileType::WEST,
+    TileType::NORTH,
+    TileType::HAKU,
+    TileType::HATSU,
+    TileType::CHUN,
+];
 
 fn suit_totals(counts: &TileCounts) -> [u8; 4] {
     let a = counts.as_array();
@@ -209,76 +222,6 @@ fn pair_block(totals: &[u8; 4], draw_block: usize) -> Option<usize> {
         }
     }
     pair
-}
-
-fn kokushi_wait_bits(held: u64) -> u64 {
-    // Caller has exactly thirteen tiles. Twelve distinct orphans imply
-    // exactly one pair if every tile is an orphan.
-    if held & !ORPHANS != 0 {
-        return 0;
-    }
-    let missing = ORPHANS & !held;
-    match missing.count_ones() {
-        0 => ORPHANS,
-        1 => missing,
-        _ => 0,
-    }
-}
-
-struct WaitSearch {
-    standard: TileMask,
-    special: TileMask,
-    pair_blocks: [Option<usize>; 4],
-}
-
-impl WaitSearch {
-    fn new(counts: &TileCounts, total: u8) -> Self {
-        let totals = suit_totals(counts);
-        let pair_blocks = std::array::from_fn(|s| pair_block(&totals, s));
-        let mut held = 0u64;
-        let mut paired = 0u64;
-        let mut full = 0u64;
-        for (i, &n) in counts.as_array().iter().enumerate() {
-            let bit = 1u64 << i;
-            if n > 0 {
-                held |= bit;
-            }
-            if n >= 2 {
-                paired |= bit;
-            }
-            if n == 4 {
-                full |= bit;
-            }
-        }
-
-        let mut standard = 0;
-        for (s, &lane) in LANES.iter().enumerate() {
-            if pair_blocks[s].is_some() {
-                let local = held & lane;
-                // A sequence completed by a new kind has at least one
-                // immediately adjacent held rank in this same number suit.
-                let neighbors = if s < 3 {
-                    (local >> 1) | (local << 1)
-                } else {
-                    0
-                };
-                standard |= (local | neighbors) & lane;
-            }
-        }
-
-        let mut special = 0;
-        if total == 13 {
-            special = kokushi_wait_bits(held);
-            if held.count_ones() == 7 && paired.count_ones() == 6 {
-                special |= held & !paired;
-            }
-        }
-        Self {
-            standard: TileMask::from_low_bits(standard & !full),
-            special: TileMask::from_low_bits(special & !full),
-            pair_blocks,
-        }
-    }
 }
 
 struct StandardSearch<'a, F> {
@@ -381,18 +324,21 @@ impl<F: FnMut(CandidateRef<'_>) -> bool> StandardSearch<'_, F> {
     }
 }
 
-pub(crate) fn is_kokushi_with(counts: &TileCounts, winning_tile: TileType) -> bool {
-    if !winning_tile.is_terminal_or_honor() || counts.total() != 13 || counts.get(winning_tile) >= 2
-    {
-        return false;
+pub(super) fn kokushi_pair(counts: &TileCounts, win: TileType) -> Option<TileType> {
+    if !win.is_terminal_or_honor() || counts.total() != 13 {
+        return None;
     }
-    let mut held = 0;
-    for (i, &n) in counts.as_array().iter().enumerate() {
-        if n != 0 {
-            held |= 1u64 << i;
+    // Thirteen distinct orphans and one pair account for all fourteen
+    // tiles. Most hands can be ruled out at the first missing orphan.
+    let mut pair = None;
+    for kind in ORPHANS {
+        match counts.get(kind) + u8::from(kind == win) {
+            1 => {}
+            2 if pair.is_none() => pair = Some(kind),
+            _ => return None,
         }
     }
-    TileMask::from_low_bits(kokushi_wait_bits(held)).contains(winning_tile)
+    pair
 }
 
 fn visit_seven_pairs(
@@ -448,19 +394,11 @@ fn visit_with_pair_block(
     if visit_seven_pairs(counts, winning_tile, visit) {
         return true;
     }
-    if is_kokushi_with(counts, winning_tile) {
-        let (pair, placement, wait) = if counts.get(winning_tile) == 1 {
-            (
-                winning_tile,
-                AgariTilePlacement::Pair,
-                WaitKind::KokushiThirteen,
-            )
+    if let Some(pair) = kokushi_pair(counts, winning_tile) {
+        let (placement, wait) = if pair == winning_tile {
+            (AgariTilePlacement::Pair, WaitKind::KokushiThirteen)
         } else {
-            let pair = TileType::all()
-                .find(|&t| counts.get(t) == 2)
-                .expect("kokushi pair");
             (
-                pair,
                 AgariTilePlacement::KokushiMissingTile,
                 WaitKind::KokushiSingle,
             )
@@ -516,36 +454,15 @@ pub fn decompose_hand(counts: &TileCounts, winning_tile: TileType) -> Vec<AgariC
     result
 }
 
-/// Caller already established zero shanten on a before-draw hand.
-pub(super) fn tenpai_wait_mask(counts: &TileCounts) -> TileMask {
-    let search = WaitSearch::new(counts, counts.total());
-    let mut result = search.special;
-    let remaining = search.standard.difference(result);
-    if remaining.len() == 1 {
-        let tile = remaining.iter().next().expect("single candidate");
-        if is_complete_with(counts, tile) {
-            result.insert(tile);
-        }
-        return result;
-    }
-    for tile in remaining {
-        if visit_with_pair_block(
-            counts,
-            tile,
-            search.pair_blocks[tile.index() / 9],
-            false,
-            &mut |_| true,
-        ) {
-            result.insert(tile);
-        }
-    }
-    result
-}
-
 /// Theoretical winning tile types for a before-draw hand, excluding fifth copies.
 pub fn wait_mask(counts: &TileCounts) -> TileMask {
-    if counts.is_before_draw() && shanten(counts, TileSet::FourPlayer) == 0 {
-        tenpai_wait_mask(counts)
+    wait_mask_in(counts, TileSet::FourPlayer)
+}
+
+pub(crate) fn wait_mask_in(counts: &TileCounts, tile_set: TileSet) -> TileMask {
+    // At tenpai every draw that lowers shanten completes the hand.
+    if counts.is_before_draw() && shanten(counts, tile_set) == 0 {
+        ukeire_mask(counts, tile_set)
     } else {
         TileMask::EMPTY
     }
@@ -565,23 +482,12 @@ const WAIT_KINDS: [WaitKind; 7] = [
 /// by [`WaitKind`].
 pub fn waits(counts: &TileCounts) -> [Option<WaitInfo>; 34] {
     let mut result = std::array::from_fn(|_| None);
-    let total = counts.total();
-    if total % 3 != 1 || shanten(counts, TileSet::FourPlayer) != 0 {
-        return result;
-    }
-    let search = WaitSearch::new(counts, total);
-    for tile in search.standard | search.special {
+    for tile in wait_mask(counts) {
         let mut bits = 0u8;
-        visit_with_pair_block(
-            counts,
-            tile,
-            search.pair_blocks[tile.index() / 9],
-            search.special.contains(tile),
-            &mut |candidate| {
-                bits |= 1u8 << candidate.wait as u8;
-                false
-            },
-        );
+        visit_candidates(counts, tile, |candidate| {
+            bits |= 1u8 << candidate.wait as u8;
+            false
+        });
         if bits != 0 {
             let mut kinds = Vec::with_capacity(bits.count_ones() as usize);
             kinds.extend(

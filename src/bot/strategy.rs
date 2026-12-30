@@ -61,7 +61,9 @@ impl StrategyBot {
     pub fn choose(&self, view: &PlayerView) -> Option<Choice> {
         let baseline = EfficiencyBot.choose(view)?;
         match (&view.options, &baseline) {
-            (LegalOptions::Actions(actions), Choice::Action(Action::Discard(tile))) => {
+            (LegalOptions::Actions(actions), Choice::Action(Action::Discard(tile)))
+                if actions.len() > 1 =>
+            {
                 let tile = self
                     .config
                     .lookahead
@@ -91,7 +93,7 @@ impl StrategyBot {
                 ))
             }
             (LegalOptions::Responses(options), Choice::Response(Response::Pass))
-                if self.config.calls =>
+                if self.config.calls && options.len() > 1 =>
             {
                 Some(
                     calls::response(view, options)

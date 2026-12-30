@@ -201,6 +201,10 @@ async fn lifecycle_and_projected_history_match_the_archive() {
 
     let saved = record(&store);
     saved.validate_complete().unwrap();
+    assert_eq!(
+        store.snapshot().unwrap().bytes,
+        encode_jsonl(&saved).unwrap().as_bytes()
+    );
     for expected in saved.seat_history(SOUTH).unwrap() {
         let actual = south.updates.recv().await.unwrap().unwrap();
         assert_eq!(actual.cursor, expected.cursor);
@@ -303,6 +307,18 @@ async fn genuine_window_42_restores_only_the_remaining_seat_and_the_last_settlem
     );
     let south = h.watch(SOUTH).await.unwrap();
     assert!(south.prompt.is_none());
+    let history = record(&store).seat_history(SOUTH).unwrap();
+    assert_eq!(south.cursor, history.last().unwrap().cursor);
+    let opening = history
+        .iter()
+        .rposition(|batch| {
+            batch
+                .changes
+                .iter()
+                .any(|c| matches!(c, crate::trace::SeatVisibleChange::RoundStarted { .. }))
+        })
+        .unwrap();
+    assert_eq!(south.round_history, history[opening..]);
     assert_eq!(
         south.observation,
         record(&store).seat_observation(SOUTH).unwrap()

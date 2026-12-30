@@ -83,15 +83,23 @@ pub fn parse_with_limits(bytes: &[u8], limits: ParseLimits) -> Result<Record, Re
             return tenhou::parse_json(trimmed);
         }
         if trimmed.starts_with('{') || trimmed.starts_with('[') {
+            if has_tenhou_log(trimmed) {
+                match tenhou::parse_json(trimmed) {
+                    // Let the general detector distinguish malformed JSON
+                    // from a well-formed log with a wrong field type.
+                    Err(ReplayError::Json(_)) => {}
+                    result => return result,
+                }
+            }
             if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
                 if is_riichi_city_json(&val) {
-                    return riichi_city::parse_json(trimmed);
+                    return riichi_city::parse_value(&val);
                 }
                 if is_tenhou_json(&val) {
                     return tenhou::parse_json(trimmed);
                 }
                 if is_majsoul_json(&val) {
-                    return majsoul::parse_json(trimmed);
+                    return majsoul::parse_value(&val);
                 }
                 if is_mjai_event(&val) {
                     return mjai::parse_jsonl(text);
@@ -112,6 +120,22 @@ pub fn parse_with_limits(bytes: &[u8], limits: ParseLimits) -> Result<Record, Re
         }
     }
     majsoul::parse_protobuf_with_limit(&raw, limits.max_decompressed_bytes)
+}
+
+// Skip the large log array while checking higher-priority City keys.
+// The substring check only avoids probing unrelated inputs. Escaped
+// field names are still recognized in the general detection path.
+fn has_tenhou_log(text: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Probe {
+        #[serde(rename = "log")]
+        _log: Vec<serde::de::IgnoredAny>,
+        #[serde(flatten)]
+        other: Value,
+    }
+    text.starts_with('{')
+        && text.contains("\"log\"")
+        && serde_json::from_str::<Probe>(text).is_ok_and(|p| !is_riichi_city_json(&p.other))
 }
 
 fn is_mjai_event(v: &Value) -> bool {

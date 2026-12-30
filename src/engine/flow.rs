@@ -8,8 +8,8 @@ use super::legality::SeatHandView;
 use super::settlement;
 use super::state::*;
 use super::{
-    action_window, can_close_early, forbidden_after_call, lock_response, next_step, options,
-    resolve_window, response_window, DiscardRef, GameChange, WindowResolution,
+    action_window, forbidden_after_call, lock_response, next_step, options, resolve_window,
+    response_window, DiscardRef, GameChange, WindowResolution,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,18 +57,29 @@ impl Engine {
 
     pub fn submit(&mut self, message: GameMessage) -> StepResult {
         let mut changes = Vec::new();
-        let status = match self.apply_message(message, &mut changes) {
-            Err(reason) => SubmitStatus::Rejected(reason),
-            Ok(SubmitStatus::Accepted) => {
-                while self.advance_one(&mut changes) {}
-                SubmitStatus::Accepted
-            }
-            Ok(status) => status,
-        };
+        let status = self.submit_into(message, &mut changes);
         StepResult {
             status,
             changes,
             next: self.next(),
+        }
+    }
+
+    /// Reuse one event buffer for a simulation or a replay. Even a rejected
+    /// message replaces the previous batch, just as a fresh StepResult would.
+    pub(crate) fn submit_into(
+        &mut self,
+        message: GameMessage,
+        changes: &mut Vec<GameChange>,
+    ) -> SubmitStatus {
+        changes.clear();
+        match self.apply_message(message, changes) {
+            Err(reason) => SubmitStatus::Rejected(reason),
+            Ok(SubmitStatus::Accepted) => {
+                while self.advance_one(changes) {}
+                SubmitStatus::Accepted
+            }
+            Ok(status) => status,
         }
     }
 
@@ -143,10 +154,12 @@ impl Engine {
                 if wall.mode() != mode || !wall.is_fresh() {
                     return Err(RejectReason::IllegalChoice);
                 }
+                // The opening batch consists of the deal and dealer draw.
+                changes.reserve_exact(2);
                 self.round_mut().play = RoundPlay::Playing {
                     wall,
                     players: SeatMap::from_fn(mode, |_| PlayerState {
-                        hand: Hand::new(Vec::new()).expect("empty hand"),
+                        hand: Hand::new(Vec::with_capacity(13)).expect("empty hand"),
                         melds: Default::default(),
                         discards: Default::default(),
                         kita: KitaTiles::default(),
@@ -172,6 +185,11 @@ impl Engine {
                         if !phase.window.options.contains(&action) {
                             return Err(RejectReason::IllegalChoice);
                         }
+                        // GameChange includes large settlements. A normal
+                        // discard needs room for just itself and the next draw.
+                        if matches!(action, Action::Discard(_)) {
+                            changes.reserve_exact(2);
+                        }
                         let turn = phase.turn.clone();
                         let missed_tsumo = action != Action::Tsumo
                             && phase.window.options.contains(&Action::Tsumo)
@@ -190,11 +208,9 @@ impl Engine {
                             response,
                         });
 
-                        let view = self.table();
-                        let Phase::Response(phase) = view.phase else {
-                            unreachable!()
-                        };
-                        if can_close_early(&phase.window, phase.source.seat(), view.config) {
+                        // Resolve once. If the window remains open, the
+                        // locked response is the only committed change.
+                        if self.advance_one(changes) {
                             Ok(SubmitStatus::Accepted)
                         } else {
                             Ok(SubmitStatus::Locked)
@@ -225,8 +241,7 @@ impl Engine {
                 else {
                     return false;
                 };
-                let phase = p.clone();
-                self.resolve(phase, resolution, changes);
+                self.resolve(p.source, p.window.facts, resolution, changes);
             }
             Phase::End { .. } => self.apply_end(changes),
             Phase::Action(_) => return false,
@@ -633,20 +648,18 @@ impl Engine {
         }
     }
 
-    fn missed_responses(&mut self, phase: &ResponsePhase, changes: &mut Vec<GameChange>) {
-        for &seat in self.state.config.mode.seats() {
-            if seat == phase.source.seat()
-                || matches!(
-                    phase.window.slots[seat],
-                    ResponseSlot::Locked(Response::Ron)
-                )
-            {
-                continue;
-            }
-            let facts = phase.window.facts[seat];
+    fn missed_responses(
+        &mut self,
+        source: Seat,
+        facts: SeatMap<ResponseFacts>,
+        changes: &mut Vec<GameChange>,
+    ) {
+        // Ron and triple ron have already returned from resolve. No
+        // opponent can have locked ron in a pass or call resolution.
+        for (seat, &facts) in facts.iter() {
             // 不可抢的暗杠在 response_facts 阶段已得到 matches_wait == false；
             // 可抢暗杠（国士）、加杠、拔北及舍牌只要命中听牌张，见逃即进入同巡振听。
-            if facts.matches_wait {
+            if seat != source && facts.matches_wait {
                 self.update_furiten(seat, changes, |p| {
                     p.furiten.missed_response(facts, p.riichi);
                 });
@@ -656,11 +669,11 @@ impl Engine {
 
     fn resolve(
         &mut self,
-        phase: ResponsePhase,
+        source: ResponseSource,
+        facts: SeatMap<ResponseFacts>,
         resolution: WindowResolution,
         changes: &mut Vec<GameChange>,
     ) {
-        let source = phase.source;
         let source_seat = source.seat();
         let mode = self.state.config.mode;
         let call = match resolution {
@@ -720,7 +733,7 @@ impl Engine {
                 proposal,
                 ..
             } => {
-                self.missed_responses(&phase, changes);
+                self.missed_responses(source_seat, facts, changes);
                 self.commit_own_kan(seat, drawn_tile, proposal, changes);
             }
             ResponseSource::Kita {
@@ -729,7 +742,7 @@ impl Engine {
                 tile,
                 ..
             } => {
-                self.missed_responses(&phase, changes);
+                self.missed_responses(source_seat, facts, changes);
                 self.commit_kita(seat, drawn_tile, tile, changes);
             }
             ResponseSource::Discard {
@@ -768,7 +781,7 @@ impl Engine {
                     }
                 }
 
-                self.missed_responses(&phase, changes);
+                self.missed_responses(source_seat, facts, changes);
                 if pending_riichi.is_none() {
                     self.clear_ippatsu(seat, changes);
                 }

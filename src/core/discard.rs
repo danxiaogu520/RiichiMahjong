@@ -1,5 +1,6 @@
 use super::{CoreError, MeldRef, Tile};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -20,44 +21,64 @@ pub struct Discard {
 }
 
 /// A player's discard river. Called discards remain in place at their original indices.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Cloned views share the history until one copy is updated.
+#[derive(Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Vec<Discard>")]
-pub struct Discards(Vec<Discard>);
+pub struct Discards(Option<Arc<Vec<Discard>>>);
+
+impl std::fmt::Debug for Discards {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Discards").field(&self.as_slice()).finish()
+    }
+}
+
+impl Serialize for Discards {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_newtype_struct("Discards", self.as_slice())
+    }
+}
 
 impl Discards {
     pub fn new(discards: Vec<Discard>) -> Result<Self, CoreError> {
-        let mut history = Self(Vec::with_capacity(discards.len()));
-        for discard in discards {
-            history.push(discard)?;
+        for (index, discard) in discards.iter().enumerate() {
+            Self::check_append(&discards[..index], discard)?;
         }
-        Ok(history)
+        Ok(Self((!discards.is_empty()).then(|| Arc::new(discards))))
     }
 
     pub fn as_slice(&self) -> &[Discard] {
-        &self.0
+        self.0.as_deref().map_or(&[], Vec::as_slice)
     }
 
     pub fn get(&self, discard_index: usize) -> Option<&Discard> {
-        self.0.get(discard_index)
+        self.as_slice().get(discard_index)
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.as_slice().len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.0.is_none()
     }
 
     pub fn push(&mut self, discard: Discard) -> Result<usize, CoreError> {
-        if self.0.iter().any(|previous| previous.tile == discard.tile) {
-            return Err(CoreError::DuplicateTile(discard.tile));
-        }
-        if let Some(meld_ref) = discard.called_by {
-            self.check_meld_ref(meld_ref)?;
-        }
+        Self::check_append(self.as_slice(), &discard)?;
         let discard_index = self.len();
-        self.0.push(discard);
+        // A live wall usually allows about 18 discards per seat. Reserve
+        // half that on the first discard and let the vector grow as needed.
+        let river = self
+            .0
+            .get_or_insert_with(|| Arc::new(Vec::with_capacity(9)));
+        if let Some(unique) = Arc::get_mut(river) {
+            unique.push(discard);
+        } else {
+            // Cloning a shared Vec would leave no space for this discard.
+            let mut next = Vec::with_capacity(discard_index + 1);
+            next.extend_from_slice(river);
+            next.push(discard);
+            *river = Arc::new(next);
+        }
         Ok(discard_index)
     }
 
@@ -72,15 +93,25 @@ impl Discards {
         if discard.called_by.is_some() {
             return Err(CoreError::DiscardAlreadyCalled(discard_index));
         }
-        self.check_meld_ref(meld_ref)?;
-        self.0[discard_index].called_by = Some(meld_ref);
+        Self::check_meld_ref(self.as_slice(), meld_ref)?;
+        let discards = Arc::make_mut(self.0.as_mut().expect("checked discard index"));
+        discards[discard_index].called_by = Some(meld_ref);
         Ok(())
     }
 
-    fn check_meld_ref(&self, meld_ref: MeldRef) -> Result<(), CoreError> {
+    fn check_append(history: &[Discard], discard: &Discard) -> Result<(), CoreError> {
+        if history.iter().any(|previous| previous.tile == discard.tile) {
+            return Err(CoreError::DuplicateTile(discard.tile));
+        }
+        if let Some(meld_ref) = discard.called_by {
+            Self::check_meld_ref(history, meld_ref)?;
+        }
+        Ok(())
+    }
+
+    fn check_meld_ref(history: &[Discard], meld_ref: MeldRef) -> Result<(), CoreError> {
         meld_ref.validate()?;
-        if self
-            .0
+        if history
             .iter()
             .any(|discard| discard.called_by == Some(meld_ref))
         {
@@ -154,6 +185,49 @@ mod tests {
         );
         assert_eq!(history.get(1), Some(&second));
         assert_round_trip(&history);
+    }
+
+    #[test]
+    fn earlier_snapshots_keep_their_own_calls_and_length() {
+        let mut river = Discards::new(vec![discard(0)]).unwrap();
+        let first = river.clone();
+        let call = MeldRef::new(Seat::WEST, 0).unwrap();
+        river.mark_called(0, call).unwrap();
+        let called = river.clone();
+        river.push(discard(1)).unwrap();
+        assert_eq!(first.as_slice(), &[discard(0)]);
+        assert_eq!(called.len(), 1);
+        assert_eq!(called.get(0).unwrap().called_by, Some(call));
+        assert_eq!(river.len(), 2);
+        for snapshot in [first, called, river] {
+            assert_eq!(
+                serde_json::to_string(&snapshot).unwrap(),
+                serde_json::to_string(snapshot.as_slice()).unwrap()
+            );
+            assert_round_trip(&snapshot);
+        }
+    }
+
+    #[test]
+    fn river_growth_preserves_shared_prefixes() {
+        // Reservation is a hint. The core history can hold every distinct tile.
+        let mut river = Discards::default();
+        let mut snapshots = Vec::new();
+        for (index, tile) in crate::core::TileSet::FourPlayer.tiles().enumerate() {
+            if index % 12 == 0 {
+                snapshots.push(river.clone());
+            }
+            let next = Discard {
+                tile,
+                kind: DiscardKind::Unknown,
+                called_by: None,
+            };
+            assert_eq!(river.push(next), Ok(index));
+        }
+        for (n, snapshot) in snapshots.iter().enumerate() {
+            assert_eq!(snapshot.as_slice(), &river.as_slice()[..n * 12]);
+        }
+        assert_round_trip(&river);
     }
 
     #[test]

@@ -93,7 +93,11 @@ impl RecordWriter {
             next_round: 0,
         }
     }
-    pub fn push(&mut self, mut round: RoundBuffer) -> Result<(), ReplayError> {
+    pub fn reserve_events(&mut self, count: usize) {
+        self.record.events.reserve(count);
+    }
+    /// Returns the emptied event buffer for reuse by streaming parsers.
+    pub fn push(&mut self, mut round: RoundBuffer) -> Result<Vec<Event>, ReplayError> {
         let record = &mut self.record;
         let index = self.next_round;
         if let Some(hint) = round.wall_hint {
@@ -118,10 +122,14 @@ impl RecordWriter {
         if !matches!(round.settlement, ReplaySettlement::Incomplete) {
             record.settlements.insert(index, round.settlement);
         }
-        record.events.extend(round.events);
+        if record.events.capacity() == 0 {
+            record.events = std::mem::take(&mut round.events);
+        } else {
+            record.events.append(&mut round.events);
+        }
 
         self.next_round += 1;
-        Ok(())
+        Ok(round.events)
     }
     pub fn finish(mut self, players: SeatMap<ReplayPlayer>) -> Result<Record, ReplayError> {
         if players.mode() != self.record.config.mode {

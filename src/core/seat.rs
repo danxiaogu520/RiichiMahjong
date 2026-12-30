@@ -2,22 +2,45 @@ use std::ops::{Index, IndexMut};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::{CoreError, GameMode, Suit, TileType};
+use super::{CoreError, GameMode, TileType};
+
+// A seat can only be a wind. The four discriminants let Option<Seat> and
+// Option<MeldRef> use an unused value for None, including in every discard.
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Wind {
+    East = TileType::EAST.index() as u8,
+    South = TileType::SOUTH.index() as u8,
+    West = TileType::WEST.index() as u8,
+    North = TileType::NORTH.index() as u8,
+}
 
 /// Fixed table seat across an entire match. Serializes as a wind tile index; array indexing uses [`Self::index`].
 /// Four-player games use East, South, West, and North; three-player games use East, South, and West.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "TileType")]
-pub struct Seat(TileType);
+pub struct Seat(Wind);
+
+impl std::fmt::Debug for Seat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Seat").field(&self.wind_tile_type()).finish()
+    }
+}
+
+impl Serialize for Seat {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_newtype_struct("Seat", &self.wind_tile_type())
+    }
+}
 
 impl Seat {
-    pub const EAST: Self = Self(TileType::EAST);
-    pub const SOUTH: Self = Self(TileType::SOUTH);
-    pub const WEST: Self = Self(TileType::WEST);
-    pub const NORTH: Self = Self(TileType::NORTH);
+    pub const EAST: Self = Self(Wind::East);
+    pub const SOUTH: Self = Self(Wind::South);
+    pub const WEST: Self = Self(Wind::West);
+    pub const NORTH: Self = Self(Wind::North);
 
     pub const fn index(self) -> usize {
-        (self.0.ordinal() - 1) as usize
+        self.0 as usize - TileType::EAST.index()
     }
 
     pub const fn from_index(index: usize) -> Option<Self> {
@@ -67,7 +90,12 @@ impl Seat {
 
     /// Starting wind tile corresponding to this fixed seat.
     pub const fn wind_tile_type(self) -> TileType {
-        self.0
+        match self.0 {
+            Wind::East => TileType::EAST,
+            Wind::South => TileType::SOUTH,
+            Wind::West => TileType::WEST,
+            Wind::North => TileType::NORTH,
+        }
     }
 
     /// Turn-order steps from `from` to `self`, or `None` if either seat is inactive.
@@ -76,7 +104,7 @@ impl Seat {
             return None;
         }
         let n = mode.seat_count();
-        Some((self.0.ordinal() + n - from.0.ordinal()) % n)
+        Some((self.index() as u8 + n - from.index() as u8) % n)
     }
 
     /// Panics if either seat is inactive. See [`Self::try_distance_from_in`].
@@ -88,7 +116,7 @@ impl Seat {
     /// Seat wind, or `None` if this seat or the dealer is inactive.
     pub const fn try_seat_wind_in(self, dealer: Self, mode: GameMode) -> Option<TileType> {
         match self.try_distance_from_in(dealer, mode) {
-            Some(distance) => Some(mode.seats()[distance as usize].0),
+            Some(distance) => Some(mode.seats()[distance as usize].wind_tile_type()),
             None => None,
         }
     }
@@ -104,10 +132,12 @@ impl TryFrom<TileType> for Seat {
     type Error = CoreError;
 
     fn try_from(tile_type: TileType) -> Result<Self, Self::Error> {
-        if tile_type.suit() == Suit::Wind {
-            Ok(Self(tile_type))
-        } else {
-            Err(CoreError::NotWind(tile_type))
+        match tile_type {
+            TileType::EAST => Ok(Self::EAST),
+            TileType::SOUTH => Ok(Self::SOUTH),
+            TileType::WEST => Ok(Self::WEST),
+            TileType::NORTH => Ok(Self::NORTH),
+            _ => Err(CoreError::NotWind(tile_type)),
         }
     }
 }
@@ -367,7 +397,7 @@ mod tests {
         for kind in TileType::all() {
             let json = kind.index().to_string();
             let decoded = serde_json::from_str::<Seat>(&json);
-            if kind.suit() == Suit::Wind {
+            if kind.suit() == crate::core::Suit::Wind {
                 let seat = decoded.expect("wind seat");
                 assert_eq!(seat.wind_tile_type(), kind);
                 assert_eq!(serde_json::to_string(&seat).expect("serialize seat"), json);

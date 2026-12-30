@@ -1,12 +1,47 @@
 //! Apply typed, possibly incomplete observations without a wall.
 use super::apply::RoundStart;
 use super::*;
+use crate::algorithm::TileCounts;
 use crate::core::Action;
 use crate::core::{Discard, DiscardKind, Meld, Suit};
+use crate::engine::legality::{call_discards, draw_discards, response_facts};
 use crate::engine::DiscardRef;
 use crate::record::{Event, TileFace};
 
 impl EventTracker {
+    // Ordinary discards need no scoring, kan or riichi analysis. Share
+    // both discard iterators with the engine, including kuikae restrictions.
+    pub(crate) fn matches_discard(
+        &self,
+        seat: Seat,
+        declare: bool,
+        matches: impl Fn(Tile) -> bool,
+    ) -> Option<bool> {
+        if declare {
+            return Some(
+                self.legal_actions(seat)?
+                    .iter()
+                    .any(|a| matches!(a, Action::Riichi(t) if matches(*t))),
+            );
+        }
+        let round = self.round.as_ref()?;
+        let view = Self::seat_view(round.players.get(seat)?)?;
+        match &round.turn {
+            TrackedTurn::AfterDraw {
+                seat: actor,
+                drawn_tile: Some(drawn),
+                ..
+            } if *actor == seat => {
+                Some(draw_discards(view.hand, *drawn, view.riichi.is_active()).any(matches))
+            }
+            TrackedTurn::AfterCall {
+                seat: actor,
+                forbidden,
+            } if *actor == seat => Some(call_discards(view.hand, forbidden).any(matches)),
+            _ => None,
+        }
+    }
+
     /// Native changes may report a pass before the next draw or call makes
     /// that pass observable. Do not let a reported flag authorize a later win.
     pub(crate) fn check_observed_furiten(
@@ -73,14 +108,15 @@ impl EventTracker {
         let Some(offer) = self.offer(round) else {
             return;
         };
+        let table = self.legality_table(round);
         let updates = SeatMap::from_fn(self.mode(), |seat| {
-            self.seat_response(round, seat, offer)
-                .map(|e| e.facts)
-                .unwrap_or_default()
+            let view = Self::response_view(round, seat, offer)?;
+            let counts = TileCounts::from_hand(view.hand)?;
+            Some(response_facts(&table, seat, &view, offer, &counts))
         });
         if let Some(round) = self.round.as_mut() {
-            for &seat in updates.seats() {
-                let facts = updates[seat];
+            for (seat, &facts) in updates.iter() {
+                let Some(facts) = facts else { continue };
                 let p = &mut round.players[seat];
                 p.furiten.missed_response(facts, p.riichi);
             }
@@ -95,7 +131,12 @@ impl EventTracker {
 
     /// Applies one recorded fact. Physical copies in the tracker are local handles only.
     pub fn apply_observation(&mut self, event: &Event) -> Result<(), TrackerError> {
-        self.track_event(|tracker| tracker.consume_observation(event))
+        let apply = |tracker: &mut Self| tracker.consume_observation(event);
+        match event {
+            Event::Draw { .. } => self.track_draw(apply),
+            Event::Discard { seat, .. } => self.track_discard(*seat, apply),
+            _ => self.track_event(apply),
+        }
     }
 
     /// Consume the tracker so a failed prefix cannot expose partially applied state.
@@ -107,7 +148,8 @@ impl EventTracker {
         Ok(self)
     }
 
-    fn consume_observation(&mut self, event: &Event) -> Result<(), TrackerError> {
+    /// For an owned replay or audit only. Drop the tracker on any error.
+    pub(crate) fn consume_observation(&mut self, event: &Event) -> Result<(), TrackerError> {
         let mode = self.mode();
         let seat_of = |seat: Seat| {
             if mode.contains_seat(seat) {
@@ -282,22 +324,32 @@ impl EventTracker {
                         let drawn_matches = drawn.filter(|&d| {
                             identity(d) && d.tile_type() == kind && aka.is_aka(d) == red
                         });
-                        let hand_exact = hand.tiles().iter().copied().find(|&t| {
-                            identity(t) && t.tile_type() == kind && aka.is_aka(t) == red
-                        });
+                        let hand_exact = || {
+                            hand.tiles().iter().copied().find(|&t| {
+                                identity(t) && t.tile_type() == kind && aka.is_aka(t) == red
+                            })
+                        };
                         // 兼容外部 4 赤/异规牌谱在默认 3 赤配置下同种牌的副本回退。
                         let drawn_kind = drawn.filter(|&d| identity(d) && d.tile_type() == kind);
-                        let hand_kind = hand
-                            .tiles()
-                            .iter()
-                            .copied()
-                            .find(|&t| identity(t) && t.tile_type() == kind);
+                        let hand_kind = || {
+                            hand.tiles()
+                                .iter()
+                                .copied()
+                                .find(|&t| identity(t) && t.tile_type() == kind)
+                        };
                         let chosen = match *tsumogiri {
-                            Some(true) => drawn_matches.or(drawn_kind).or(hand_exact).or(hand_kind),
-                            Some(false) => {
-                                hand_exact.or(hand_kind).or(drawn_matches).or(drawn_kind)
-                            }
-                            None => drawn_matches.or(hand_exact).or(drawn_kind).or(hand_kind),
+                            Some(true) => drawn_matches
+                                .or(drawn_kind)
+                                .or_else(hand_exact)
+                                .or_else(hand_kind),
+                            Some(false) => hand_exact()
+                                .or_else(hand_kind)
+                                .or(drawn_matches)
+                                .or(drawn_kind),
+                            None => drawn_matches
+                                .or_else(hand_exact)
+                                .or(drawn_kind)
+                                .or_else(hand_kind),
                         }
                         .ok_or_else(|| {
                             TrackerError::InconsistentState(format!(
@@ -356,21 +408,8 @@ impl EventTracker {
                         },
                         called_by: None,
                     },
-                )?;
-                let p = &mut self
-                    .round
-                    .as_mut()
-                    .ok_or(TrackerError::NoActiveRound)?
-                    .players[seat];
-                if p.hand.is_none() && !p.partial.is_empty() && p.partial.len() == p.concealed_count
-                {
-                    p.hand = Some(
-                        Hand::new(std::mem::take(&mut p.partial))
-                            .map_err(|e| TrackerError::InconsistentState(e.to_string()))?,
-                    );
-                }
-                // The observation stream has no explicit IppatsuEnded event.
-                self.apply_ippatsu_ended(seat)
+                    true,
+                )
             }
             Event::RiichiEstablished { seat: actor } => {
                 let seat = seat_of(*actor)?;

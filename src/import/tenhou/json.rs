@@ -94,6 +94,25 @@ pub fn parse_json(input: &str) -> Result<Record, ReplayError> {
         RecordSource::TenhouJson,
         crate::import::model::preset(RecordSource::TenhouJson, mode, length, red_fives),
     );
+    // Each seat contributes a starting hand, a take list and a discard
+    // list. Reserve for the actions plus riichi, dora and settlement events
+    // so the combined record need not repeatedly copy earlier rounds.
+    let n = mode.player_count();
+    let capacity = raw
+        .log
+        .iter()
+        .filter_map(|entry| {
+            let (seats, _) = entry.get(4..4 + 3 * n)?.as_chunks::<3>();
+            let actions = seats
+                .iter()
+                .map(|[_, takes, discards]| {
+                    takes.as_array().map_or(0, Vec::len) + discards.as_array().map_or(0, Vec::len)
+                })
+                .sum::<usize>();
+            Some(actions + entry[2].as_array().map_or(0, Vec::len) + 3 * n + 1)
+        })
+        .sum::<usize>();
+    writer.reserve_events(capacity + 1);
     for entry in &raw.log {
         writer.push(parse_kyoku(entry, mode)?)?;
     }
@@ -151,17 +170,17 @@ fn format_rate(v: &Value) -> String {
     }
 }
 
-struct ParsedKyoku {
+struct ParsedKyoku<'a> {
     round_num: u8,
     honba: u16,
     kyotaku: u16,
-    scores: Vec<i32>,
+    scores: SeatMap<i32>,
     doras: Vec<TileFace>,
     uras: Vec<TileFace>,
     haipais: Vec<Vec<TileFace>>,
     takes: Vec<Vec<Event>>,
     discards: Vec<Vec<Event>>,
-    results: Vec<Value>,
+    results: &'a [Value],
 }
 
 fn parse_kyoku(entry: &[Value], mode: GameMode) -> Result<RoundBuffer, ReplayError> {
@@ -193,10 +212,10 @@ fn parse_kyoku(entry: &[Value], mode: GameMode) -> Result<RoundBuffer, ReplayErr
     if scores_arr.len() < n {
         return Err(ReplayError::Format("kyoku scores too short".into()));
     }
-    let scores: Vec<i32> = scores_arr[..n]
-        .iter()
-        .map(|v| value_to_i32(v, "score"))
-        .collect::<Result<_, _>>()?;
+    let mut scores = SeatMap::filled(mode, 0);
+    for (score, value) in scores.values_mut().zip(scores_arr) {
+        *score = value_to_i32(value, "score")?;
+    }
 
     let doras = parse_tile_array(&entry[2], "dora_indicators")?;
     let uras = parse_tile_array(&entry[3], "ura_indicators")?;
@@ -222,7 +241,7 @@ fn parse_kyoku(entry: &[Value], mode: GameMode) -> Result<RoundBuffer, ReplayErr
     let results = entry
         .get(result_idx)
         .and_then(Value::as_array)
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
 
     let parsed = ParsedKyoku {
@@ -240,7 +259,7 @@ fn parse_kyoku(entry: &[Value], mode: GameMode) -> Result<RoundBuffer, ReplayErr
     reconstruct_kyoku(&parsed, mode)
 }
 
-fn reconstruct_kyoku(parsed: &ParsedKyoku, mode: GameMode) -> Result<RoundBuffer, ReplayError> {
+fn reconstruct_kyoku(parsed: &ParsedKyoku<'_>, mode: GameMode) -> Result<RoundBuffer, ReplayError> {
     let round_wind = wind_from_index(parsed.round_num / 4)?;
     let kyoku = (parsed.round_num % 4) + 1;
     let oya = parsed.round_num % 4;
@@ -264,7 +283,7 @@ fn reconstruct_kyoku(parsed: &ParsedKyoku, mode: GameMode) -> Result<RoundBuffer
         }
     };
 
-    let (settlement, end_events) = parse_results(&parsed.results, &parsed.uras, mode)?;
+    let (settlement, end_events) = parse_results(parsed.results, &parsed.uras, mode)?;
     let mut full_events = events;
     full_events.extend(end_events);
     if !matches!(settlement, ReplaySettlement::Incomplete) {
@@ -279,7 +298,7 @@ fn reconstruct_kyoku(parsed: &ParsedKyoku, mode: GameMode) -> Result<RoundBuffer
 }
 
 fn attempt_reconstruct(
-    parsed: &ParsedKyoku,
+    parsed: &ParsedKyoku<'_>,
     mode: GameMode,
     round_wind: crate::core::TileType,
     kyoku: u8,
@@ -287,7 +306,11 @@ fn attempt_reconstruct(
     backtracks: &mut HashMap<Option<TileFace>, bool>,
 ) -> Result<Vec<Event>, ReplayError> {
     let n = mode.player_count();
-    let mut events = Vec::new();
+    let mut remaining_takes = parsed.takes.iter().map(Vec::len).sum::<usize>();
+    let actions = remaining_takes + parsed.discards.iter().map(Vec::len).sum::<usize>();
+    // One opening, dora reveals, up to one riichi acceptance per seat,
+    // and space for the result and end marker.
+    let mut events = Vec::with_capacity(actions + parsed.doras.len() + n + 2);
     let mut dora_iter = parsed.doras.iter().cloned();
     let first_dora = dora_iter
         .next()
@@ -300,33 +323,18 @@ fn attempt_reconstruct(
         honba: parsed.honba,
         riichi_sticks: parsed.kyotaku,
         dealer: seat_from_u8(oya, mode)?,
-        points: seat_map_from_vec(mode, parsed.scores.clone(), "scores")?,
-        hands: seat_map_from_vec(
-            mode,
-            parsed
-                .haipais
-                .clone()
-                .into_iter()
-                .map(|h| h.into_iter().map(Some).collect())
-                .collect(),
-            "hands",
-        )?,
+        points: parsed.scores,
+        hands: SeatMap::from_fn(mode, |seat| {
+            parsed.haipais[seat.index()]
+                .iter()
+                .copied()
+                .map(Some)
+                .collect()
+        }),
     });
 
-    let mut remaining_discards: Vec<HashMap<TileFace, usize>> = (0..n)
-        .map(|a| {
-            let mut m = HashMap::new();
-            for ev in &parsed.discards[a] {
-                if let Event::Discard { tile: pai, .. } = ev {
-                    *m.entry(*pai).or_insert(0) += 1;
-                }
-            }
-            m
-        })
-        .collect();
-
-    let mut take_idx = vec![0usize; n];
-    let mut discard_idx = vec![0usize; n];
+    let mut take_idx = [0usize; 4];
+    let mut discard_idx = [0usize; 4];
     let mut pending_reach: Option<usize> = None;
     let mut last_discard = None;
     let mut last_actor: Option<u8> = None;
@@ -342,6 +350,7 @@ fn attempt_reconstruct(
             ))
         })?;
         take_idx[actor] += 1;
+        remaining_takes -= 1;
 
         if let Some(reach_actor) = pending_reach.take() {
             events.push(Event::RiichiEstablished {
@@ -401,7 +410,8 @@ fn attempt_reconstruct(
             break;
         }
 
-        let mut discard = parsed.discards[actor][discard_idx[actor]].clone();
+        let original = &parsed.discards[actor][discard_idx[actor]];
+        let mut discard = original.clone();
         // Some CityLogs exports use the face instead of code 60 on the dealer's
         // opening draw. Only normalize when the starting hand rules out tedashi.
         if events.len() == 2 && actor == usize::from(oya) {
@@ -423,9 +433,6 @@ fn attempt_reconstruct(
 
         if let Event::Discard { tile: pai, .. } = &discard {
             last_discard = Some(*pai);
-            if let Some(cnt) = remaining_discards[actor].get_mut(pai) {
-                *cnt = cnt.saturating_sub(1);
-            }
         }
 
         if need_dora_at_discard {
@@ -445,9 +452,9 @@ fn attempt_reconstruct(
             }
         }
 
-        events.push(discard.clone());
+        events.push(discard);
 
-        if matches!(discard, Event::RiichiDeclared { .. }) {
+        if matches!(original, Event::RiichiDeclared { .. }) {
             pending_reach = Some(actor);
             let dahai = parsed.discards[actor]
                 .get(discard_idx[actor])
@@ -457,18 +464,15 @@ fn attempt_reconstruct(
             discard_idx[actor] += 1;
             if let Event::Discard { tile: pai, .. } = dahai {
                 last_discard = Some(*pai);
-                if let Some(cnt) = remaining_discards[actor].get_mut(pai) {
-                    *cnt = cnt.saturating_sub(1);
-                }
             }
             events.push(dahai.clone());
         }
 
-        if (0..n).all(|a| take_idx[a] >= parsed.takes[a].len()) {
+        if remaining_takes == 0 {
             break;
         }
 
-        match discard {
+        match original {
             Event::ConcealedKan { .. } => {
                 if let Some(dora) = dora_iter.next() {
                     events.push(Event::Dora { indicator: dora });
@@ -513,14 +517,12 @@ fn attempt_reconstruct(
             .max_by_key(|&(_, prio)| prio)
             .map(|(a, _)| a)
             .and_then(|caller| {
-                if discard_idx[actor] >= parsed.discards[actor].len() {
-                    return Some(caller);
-                }
-                let future_same = remaining_discards[actor]
-                    .get(last_discard.as_ref()?)
-                    .copied()
-                    .unwrap_or(0)
-                    > 0;
+                // Only a matching call can be ambiguous. Search this
+                // player's remaining river then, preserving red identity.
+                let called = last_discard?;
+                let future_same = parsed.discards[actor][discard_idx[actor]..]
+                    .iter()
+                    .any(|event| matches!(event, Event::Discard { tile, .. } if *tile == called));
                 if !future_same {
                     return Some(caller);
                 }

@@ -1,11 +1,11 @@
 use tokio::sync::{mpsc, oneshot};
 
 use crate::core::{GameMode, Seat, SeatMap};
-use crate::engine::{Engine, GameChange, GameMessage, StepResult};
+use crate::engine::{Engine, GameChange, GameMessage, NextStep, StepResult};
 use crate::rules::GameConfig;
 use crate::trace::{
-    decode_jsonl, decode_jsonl_recovering_tail, encode_line, project_state, try_project_changes,
-    LogEntry, LogLine, MessageId, SeatCursor, SeatHistoryUpdate, SeatRoundEnd, SeatVisibleChange,
+    decode_and_replay, encode_line, encode_line_into, project_state, try_project_changes, LogEntry,
+    LogLine, MessageId, SeatCursor, SeatHistoryUpdate, SeatRoundEnd, SeatVisibleChange,
 };
 
 use super::durability::{conflict, inspect_append, read, Journal, Tail};
@@ -63,60 +63,103 @@ impl Published {
         }
     }
 
-    /// Uses the same batch boundaries and projection as `EngineLog::seat_history`.
-    fn apply(
-        &mut self,
-        changes: &[GameChange],
-        mut deliver: impl FnMut(Seat, SeatCursor, Vec<SeatVisibleChange>),
-    ) {
-        if changes
-            .iter()
-            .any(|c| matches!(c, GameChange::RoundStarted { .. }))
-        {
-            for history in self.current_round_history.values_mut() {
-                history.clear();
+    fn advance_cursor(&mut self, seat: Seat) -> SeatCursor {
+        let cursor = &mut self.cursors[seat];
+        *cursor = cursor
+            .next()
+            .expect("visible batch count is bounded by MessageId");
+        *cursor
+    }
+
+    // Completed rounds only contribute to the cursors. A private response
+    // or furiten update can advance one seat without advancing the others.
+    fn count_batch(&mut self, changes: &[GameChange]) {
+        for &seat in self.cursors.seats() {
+            if changes.iter().any(|c| c.is_visible_to(seat)) {
+                self.advance_cursor(seat);
             }
         }
-        let ended = changes.iter().rev().find_map(|c| match c {
+    }
+
+    fn settlement(changes: &[GameChange]) -> Option<SeatRoundEnd> {
+        changes.iter().rev().find_map(|c| match c {
             GameChange::RoundEnded { reason, result } => Some(SeatRoundEnd {
                 reason: reason.clone(),
                 result: result.clone(),
             }),
             _ => None,
-        });
-        if let Some(end) = ended.as_ref() {
-            self.last_settlement = Some(end.clone());
+        })
+    }
+
+    /// Use the same batch boundaries as EngineLog::seat_history. A settlement
+    /// is visible to every seat but clears the history. A live subscriber
+    /// can project it on demand when no retained batch is passed to deliver.
+    fn apply(
+        &mut self,
+        changes: &[GameChange],
+        mut deliver: impl FnMut(Seat, SeatCursor, Option<&[SeatVisibleChange]>),
+    ) {
+        let ended = Self::settlement(changes);
+        if ended.is_some()
+            || changes
+                .iter()
+                .any(|c| matches!(c, GameChange::RoundStarted { .. }))
+        {
+            for history in self.current_round_history.values_mut() {
+                history.clear();
+            }
+        }
+        if let Some(end) = ended {
+            self.last_settlement = Some(end);
+            for &seat in self.cursors.seats() {
+                let cursor = self.advance_cursor(seat);
+                deliver(seat, cursor, None);
+            }
+            return;
         }
         for &seat in self.cursors.seats() {
             let visible = try_project_changes(changes, seat, self.cursors.mode())
                 .expect("engine batches and active cursors share the match mode");
             if !visible.is_empty() {
-                let cursor = &mut self.cursors[seat];
-                *cursor = cursor
-                    .next()
-                    .expect("visible batch count is bounded by MessageId");
+                let cursor = self.advance_cursor(seat);
+                deliver(seat, cursor, Some(&visible));
                 self.current_round_history[seat].push(SeatHistoryUpdate {
-                    cursor: *cursor,
-                    changes: visible.clone(),
+                    cursor,
+                    changes: visible,
                 });
-                deliver(seat, *cursor, visible);
-            }
-        }
-        if ended.is_some() {
-            for history in self.current_round_history.values_mut() {
-                history.clear();
             }
         }
     }
 }
 
-fn processed_line(id: MessageId, result: &StepResult) -> Result<String, RunnerError> {
-    Ok(encode_line(&LogLine::Event(LogEntry::MessageProcessed {
+// Move the batch through the canonical wire type, then give it back for
+// confirmation and publication. Cloning it would also copy settlement data.
+fn encode_processed(
+    id: MessageId,
+    result: StepResult,
+    bytes: &mut Vec<u8>,
+) -> Result<StepResult, RunnerError> {
+    let line = LogLine::Event(LogEntry::MessageProcessed {
         message_id: id,
-        status: result.status.clone(),
-        changes: result.changes.clone(),
-        next: result.next.clone(),
-    }))?)
+        status: result.status,
+        changes: result.changes,
+        next: result.next,
+    });
+    encode_line_into(&line, bytes)?;
+    let LogLine::Event(LogEntry::MessageProcessed {
+        status,
+        changes,
+        next,
+        ..
+    }) = line
+    else {
+        unreachable!("constructed a processed event")
+    };
+    Ok(StepResult {
+        status,
+        changes,
+        next,
+    })
 }
 
 pub(super) struct Actor<W> {
@@ -165,10 +208,9 @@ impl<W: LogWriter> Actor<W> {
     ) -> Result<Self, RunnerError> {
         let writer = store.takeover().await?;
         let snapshot = read(&writer, config.storage_attempts).await?;
-        let decoded = decode_jsonl_recovering_tail(&snapshot.bytes)?;
+        let (decoded, mut replay) = decode_and_replay(&snapshot.bytes, true)?;
         let record = decoded.log;
         let mode = record.config.mode;
-        let mut replay = record.verify_replay()?;
         let mut journal = Journal {
             writer,
             position: snapshot.position,
@@ -178,7 +220,13 @@ impl<W: LogWriter> Actor<W> {
 
         let mut published = Published::new(mode);
         let mut last_id = MessageId::new(0);
-        for event in &record.events {
+        // Replay the last settlement and active round normally. Earlier
+        // history would be cleared before any subscriber could observe it.
+        let last_settlement = record.events.iter().rposition(|e| {
+            matches!(e, LogEntry::MessageProcessed { changes, .. }
+                if changes.iter().any(|c| matches!(c, GameChange::RoundEnded { .. })))
+        });
+        for (index, event) in record.events.iter().enumerate() {
             if let LogEntry::MessageProcessed {
                 message_id,
                 changes,
@@ -186,13 +234,18 @@ impl<W: LogWriter> Actor<W> {
             } = event
             {
                 last_id = *message_id;
-                published.apply(changes, |_, _, _| {});
+                if last_settlement.is_some_and(|end| index < end) {
+                    published.count_batch(changes);
+                } else {
+                    published.apply(changes, |_, _, _| {});
+                }
             }
         }
         if let Some((id, message)) = replay.trailing_received {
-            let result = replay.engine.submit(message);
+            let mut encoded = Vec::new();
+            let result = encode_processed(id, replay.engine.submit(message), &mut encoded)?;
             journal
-                .append(processed_line(id, &result)?.as_bytes())
+                .append(&encoded)
                 .await
                 .map_err(|e| Self::unconfirmed(id, e.into()))?;
             published.apply(&result.changes, |_, _, _| {});
@@ -226,36 +279,41 @@ impl<W: LogWriter> Actor<W> {
         &mut self,
         id: MessageId,
         message: GameMessage,
-    ) -> Result<(SubmitReceipt, Vec<GameChange>), RunnerError> {
-        let received = encode_line(&LogLine::Event(LogEntry::MessageReceived {
-            message_id: id,
-            message: message.clone(),
-        }))?;
-        self.journal.append(received.as_bytes()).await?;
+        encoded: &mut Vec<u8>,
+        changes: &mut Vec<GameChange>,
+    ) -> Result<SubmitReceipt, RunnerError> {
+        encode_line_into(
+            &LogLine::Event(LogEntry::MessageReceived {
+                message_id: id,
+                message: message.clone(),
+            }),
+            encoded,
+        )?;
+        self.journal.append(encoded).await?;
 
-        let result = self
-            .engine
-            .as_mut()
-            .expect("active engine")
-            .submit(message.clone());
-        let encoded = processed_line(id, &result)?;
-        match self.journal.append(encoded.as_bytes()).await {
+        let engine = self.engine.as_mut().expect("active engine");
+        let status = engine.submit_into(message.clone(), changes);
+        let result = StepResult {
+            status,
+            changes: std::mem::take(changes),
+            next: engine.next(),
+        };
+        let result = encode_processed(id, result, encoded)?;
+        match self.journal.append(encoded).await {
             Ok(()) => {}
             Err(StoreError::Unavailable(_)) => {
-                self.rebuild_after_uncertain_result(id, &message, &result, encoded.as_bytes())
+                self.rebuild_after_uncertain_result(id, &message, &result, encoded)
                     .await?;
             }
             Err(error) => return Err(error.into()),
         }
         self.last_id = id;
-        Ok((
-            SubmitReceipt {
-                message_id: id,
-                status: result.status,
-                next: result.next,
-            },
-            result.changes,
-        ))
+        *changes = result.changes;
+        Ok(SubmitReceipt {
+            message_id: id,
+            status: result.status,
+            next: result.next,
+        })
     }
 
     /// Continues using the current writer generation; a fenced instance cannot reclaim ownership via self-takeover.
@@ -269,8 +327,8 @@ impl<W: LogWriter> Actor<W> {
         drop(self.engine.take());
         let snapshot = read(&self.journal.writer, self.journal.attempts).await?;
         let tail = inspect_append(&snapshot, self.journal.position, encoded)?;
-        let record = decode_jsonl(&snapshot.bytes)?;
-        let replay = record.verify_replay()?;
+        let (decoded, replay) = decode_and_replay(&snapshot.bytes, false)?;
+        let record = decoded.log;
         let mut engine = replay.engine;
 
         match (tail, replay.trailing_received) {
@@ -312,7 +370,7 @@ impl<W: LogWriter> Actor<W> {
         observation
             .last_settlement
             .clone_from(&self.published.last_settlement);
-        let prompt = SeatPrompt::current(engine, seat);
+        let prompt = SeatPrompt::current(engine, seat, &engine.next());
         let cursor = self.published.cursors[seat];
         let round_history = self.published.current_round_history[seat].clone();
         let (subscriber, updates) = Subscriber::channel(self.config.subscriber_capacity);
@@ -328,23 +386,31 @@ impl<W: LogWriter> Actor<W> {
         })
     }
 
-    fn publish(&mut self, changes: &[GameChange]) {
+    fn publish(&mut self, changes: &[GameChange], next: &NextStep) {
         let engine = self.engine.as_ref().expect("confirmed engine");
         let subscribers = &mut self.subscribers;
-        self.published.apply(changes, |seat, cursor, changes| {
-            let active = &mut subscribers[seat];
-            if !active.is_empty() {
-                let update = SeatUpdate {
+        self.published.apply(changes, |seat, cursor, retained| {
+            subscribers[seat].retain(|subscriber| {
+                subscriber.deliver(|| SeatUpdate {
                     cursor,
-                    changes,
-                    prompt: SeatPrompt::current(engine, seat),
-                };
-                active.retain(|subscriber| subscriber.deliver(&update));
-            }
+                    changes: retained.map_or_else(
+                        || {
+                            try_project_changes(changes, seat, engine.state().config.mode)
+                                .expect("engine batches and subscribers share the match mode")
+                        },
+                        <[_]>::to_vec,
+                    ),
+                    prompt: SeatPrompt::current(engine, seat, next),
+                })
+            });
         });
     }
 
     pub async fn run(mut self, mut rx: mpsc::Receiver<Command>) -> Result<(), RunnerError> {
+        // Submissions are serialized. Reuse storage only after append retries
+        // and publication of the previous batch have both completed.
+        let mut encoded = Vec::new();
+        let mut changes = Vec::new();
         let outcome = loop {
             match rx.recv().await {
                 None | Some(Command::Shutdown) => break Ok(()),
@@ -359,9 +425,12 @@ impl<W: LogWriter> Actor<W> {
                         let _ = reply.send(Err(RunnerError::MessageIdsExhausted));
                         break Err(RunnerError::MessageIdsExhausted);
                     };
-                    match self.submit_one(id, message).await {
-                        Ok((receipt, changes)) => {
-                            self.publish(&changes);
+                    match self
+                        .submit_one(id, message, &mut encoded, &mut changes)
+                        .await
+                    {
+                        Ok(receipt) => {
+                            self.publish(&changes, &receipt.next);
                             let _ = reply.send(Ok(receipt));
                         }
                         Err(cause) => {

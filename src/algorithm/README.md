@@ -124,7 +124,7 @@ struct WaitInfo {
 
 After adding the winning tile for standard shapes, tile counts modulo 3 across Man, Pin, Sou, and honors pinpoint which suit contains the pair. Search proceeds from the lowest remaining tile type, builds canonically sorted melds on the stack, and enumerates every distinct placement the winning tile can occupy. Chiitoitsu and Kokushi are evaluated separately and only for 13 concealed tiles plus one winning tile.
 
-Deduplication eliminates duplicates caused purely by meld permutation while preserving placements that alter wait kind, yaku, or fu. For instance, `123456789m4456p` winning on `4p` can be interpreted either as a `44p` pair with a `56p` ryanmen completing `456p`, or as an existing `456p` sequence with a `4p` tanki wait. `waits` aggregates deduplicated `WaitKind`s per tile type, while `agari_info` evaluates each full candidate.
+Deduplication eliminates duplicates caused purely by meld permutation while preserving placements that alter wait kind, yaku, or fu. For instance, `123456789m4456p` winning on `4p` can be interpreted either as a `44p` pair with a `56p` ryanmen completing `456p`, or as an existing `456p` sequence with a `4p` tanki wait. `waits` aggregates deduplicated `WaitKind`s per tile type, while `agari_info` scores each placement during the search. When scores tie, it compares candidates directly in the canonical order used by `decompose_hand`. This avoids collecting and sorting a separate list of decompositions.
 
 Yaku evaluation prefers `suit()`, `ordinal()`, `neighbor(offset)`, `TileType::from_suit_ordinal()`, and `Suit::tile_types()`. A meld's representative tile comes from `Meld::started_by()`, and all physical tiles in a meld come from `Meld::all_tiles()`.
 
@@ -144,6 +144,12 @@ All standard-shape shanten, ukeire, and discard analyses (covering both 4-player
 The table is generated from first principles via rank-by-rank dynamic programming by [generate_shanten_lookup.py](../../tools/generate_shanten_lookup.py), with no dependency on external prebuilt tables. Run `python tools/generate_shanten_lookup.py` to regenerate it, or pass `--check` to verify the committed artifact.
 
 For 13- or 14-tile concealed hands, shanten takes the minimum across standard, Chiitoitsu, and Kokushi shapes. Because suit merging is commutative and associative, `DrawAnalysis` and `DiscardAnalysis` cache per-suit indices and the three two-suit partial merges in 4-player mode (or Pin, Sou, `(1m, 9m)`, and honor states in 3-player mode) for incremental lookups.
+
+The first six ranks of a number suit are three pairs of base-5 digits. A single multiplication combines the three base-25 values into the page index. Each intermediate coefficient fits in 16 bits. The special hands share a pass over the 34 counts to tally distinct types and pairs, both overall and among terminals and honors.
+
+A draw lowers the distance to any shape by at most one tile. Only shapes tied for the current minimum can contribute to ukeire. The standard search groups draws by suit to reuse the other suits' merged state, then combines their results with effective draws for any tied special hands. In tenpai, this mask is also the set of winning tile types. Only `waits` needs to enumerate the placements for each wait.
+
+Improvements and two-draw bot analysis share the same draw-and-discard search. Discarding the drawn tile restores the original hand, so the search only needs to consider swaps with a different held tile. Removing a tile first can increase the distance by at most one. If it does, only a replacement that lowers this new distance can preserve the original shanten.
 
 ## 3. Agari Context
 

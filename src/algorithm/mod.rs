@@ -34,6 +34,7 @@ pub use shape::{
     decompose_hand, wait_mask, waits, AgariCandidate, AgariShape, AgariTilePlacement, ClosedGroup,
     WaitInfo, WaitKind,
 };
+pub(crate) use shape::{is_complete_with, wait_mask_in};
 pub(crate) use yaku::{meld_tiles, AgariContextView};
 
 #[cfg(test)]

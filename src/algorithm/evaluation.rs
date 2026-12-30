@@ -12,7 +12,7 @@ use super::counts::TileCounts;
 use super::dora::{count_dora, DoraHan};
 use super::fu::{calculate_fu, scalar_fu, FuResult};
 use super::scoring;
-use super::shape::{decompose_hand, visit_candidates, AgariCandidate, AgariShape, ShapeRef};
+use super::shape::{visit_candidates, AgariCandidate, ShapeRef};
 use super::yaku::{
     has_yaku, meld_tiles, natural_yakuman, regular_yaku, visit_natural, visit_regular,
     AgariContext, AgariContextView, AgariMethod, HanResult, HandFacts, Yaku, YakuItem,
@@ -248,16 +248,6 @@ fn collect_tiles(
         kinds: [winning_tile.tile_type(); 18],
         len: 0,
     };
-    for tile in hand
-        .tiles()
-        .iter()
-        .copied()
-        .chain(melds.as_slice().iter().flat_map(meld_tiles))
-    {
-        tiles.physical[tiles.len] = tile;
-        tiles.kinds[tiles.len] = tile.tile_type();
-        tiles.len += 1;
-    }
     let mut seen = [false; 136];
     seen[usize::from(winning_tile.id())] = true;
     let robbing = matches!(
@@ -265,13 +255,7 @@ fn collect_tiles(
         AgariMethod::RobAnkan | AgariMethod::RobKakan
     );
     let mut robbed_type_outside_kan = false;
-    for &tile in tiles
-        .tiles()
-        .iter()
-        .chain(context.kita)
-        .chain(context.dora_indicators)
-        .chain(context.ura_indicators)
-    {
+    let mut check = |tile: Tile| {
         if !tile_set.contains_tile(tile) {
             return Err(AgariError::InvalidInput(AgariInputError::TileOutsideMode(
                 tile,
@@ -285,6 +269,26 @@ fn collect_tiles(
         if robbing && tile.tile_type() == winning_tile.tile_type() {
             robbed_type_outside_kan = true;
         }
+        Ok(())
+    };
+    for tile in hand
+        .tiles()
+        .iter()
+        .copied()
+        .chain(melds.as_slice().iter().flat_map(meld_tiles))
+    {
+        check(tile)?;
+        tiles.physical[tiles.len] = tile;
+        tiles.kinds[tiles.len] = tile.tile_type();
+        tiles.len += 1;
+    }
+    for &tile in context
+        .kita
+        .iter()
+        .chain(context.dora_indicators)
+        .chain(context.ura_indicators)
+    {
+        check(tile)?;
     }
     if robbed_type_outside_kan {
         return Err(AgariError::InvalidInput(
@@ -460,11 +464,14 @@ pub fn agari_base_points(
             if ordinary > 0 {
                 let bonus =
                     *dora.get_or_insert_with(|| count_dora(tiles.tiles(), context, rules).total());
-                points = scoring::regular_points(
-                    u128::from(ordinary) + u128::from(bonus),
-                    scalar_fu(&facts, context, rules),
-                    rules,
-                );
+                let han = u128::from(ordinary) + u128::from(bonus);
+                // At five han and above the point limit depends only on han.
+                let fu = if han < 5 {
+                    scalar_fu(&facts, context, rules)
+                } else {
+                    0
+                };
+                points = scoring::regular_points(han, fu, rules);
             }
             if context.method == AgariMethod::FirstRon && rules.renhou_mangan {
                 points = points.max(2000);
@@ -487,23 +494,26 @@ pub fn agari_base_points(
 
 fn consider(
     best: &mut Option<AgariInfo>,
-    candidate: &AgariCandidate,
+    candidate: AgariCandidate,
     han: HanResult,
     fu: FuResult,
     rules: &AgariRules,
 ) {
     let info = AgariInfo {
         base_points: scoring::base_points(&han, &fu, rules),
-        candidate: candidate.clone(),
+        candidate,
         scoring_tile: None,
         han,
         fu,
     };
-    // decompose_hand 以规范顺序返回候选。完全平手时保留最早的候选。
-    if best
-        .as_ref()
-        .is_none_or(|previous| info.priority() > previous.priority())
-    {
+    // The visitor can produce candidates in any order. Break exact score
+    // ties by the same canonical order as decompose_hand.
+    if best.as_ref().is_none_or(|previous| {
+        info.priority()
+            .cmp(&previous.priority())
+            .then_with(|| previous.candidate.cmp(&info.candidate))
+            .is_gt()
+    }) {
         *best = Some(info);
     }
 }
@@ -556,35 +566,30 @@ fn agari_info_for_tile(
     context: &AgariContextView<'_>,
     rules: &AgariRules,
 ) -> Result<AgariInfo, AgariError> {
-    let candidates = decompose_hand(counts, kind);
-    if candidates.is_empty() {
-        return Err(AgariError::NotComplete);
-    }
-
     let mut dora = None;
     let tile_types = tiles.kinds();
     let renhou = context.method == AgariMethod::FirstRon && rules.renhou_mangan;
     let mut best = None;
+    let mut complete = false;
     let mut allowed_shape = false;
 
-    for candidate in candidates {
-        if context.method == AgariMethod::RobAnkan
-            && !matches!(candidate.shape, AgariShape::Kokushi { .. })
-        {
-            continue;
+    visit_candidates(counts, kind, |candidate| {
+        complete = true;
+        if !allowed(context.method, candidate.shape) {
+            return false;
         }
         allowed_shape = true;
-        let facts = HandFacts::new(&candidate, melds, kind, context.method);
+        let facts = HandFacts::from_candidate(candidate, melds, context.method);
         let items = natural_yakuman(&facts, tile_types, kind, context, rules);
         if !items.is_empty() {
             consider(
                 &mut best,
-                &candidate,
+                candidate.into_owned(),
                 HanResult::Yakuman { items },
                 FuResult::NotApplicable,
                 rules,
             );
-            continue;
+            return false;
         }
 
         let yaku = regular_yaku(&facts, tile_types, context, rules);
@@ -593,7 +598,7 @@ fn agari_info_for_tile(
             let dora = *dora.get_or_insert_with(|| count_dora(tiles.tiles(), context, rules));
             consider(
                 &mut best,
-                &candidate,
+                candidate.into_owned(),
                 HanResult::Regular { yaku, dora },
                 fu,
                 rules,
@@ -604,7 +609,7 @@ fn agari_info_for_tile(
             // 五翻仅用于表示独立满贯及同值比较。该候选没有宝牌和符。
             consider(
                 &mut best,
-                &candidate,
+                candidate.into_owned(),
                 HanResult::Regular {
                     yaku: vec![YakuItem {
                         yaku: Yaku::Renhou,
@@ -616,8 +621,12 @@ fn agari_info_for_tile(
                 rules,
             );
         }
-    }
+        false
+    });
 
+    if !complete {
+        return Err(AgariError::NotComplete);
+    }
     if !allowed_shape {
         return Err(AgariError::ForbiddenMethod(context.method));
     }
@@ -628,7 +637,10 @@ fn agari_info_for_tile(
 pub(super) mod tests {
     use super::*;
     use crate::algorithm::test_support::hand as counts;
-    use crate::algorithm::{AgariRiichi, FixedFuReason, FuReason, WaitKind, Yakuman, YakumanItem};
+    use crate::algorithm::{
+        decompose_hand, AgariRiichi, AgariShape, FixedFuReason, FuReason, WaitKind, Yakuman,
+        YakumanItem,
+    };
     use crate::core::Seat;
     use crate::rules::DealerOpening;
     use crate::rules::{AkaDora, GameConfig, GameLength, PairFu};
@@ -1397,24 +1409,24 @@ pub(super) mod tests {
         };
 
         let mut best = None;
-        consider(&mut best, &candidates[0], regular(3), fu(60), &rules);
-        consider(&mut best, &candidates[1], regular(4), fu(30), &rules);
+        consider(&mut best, candidates[0].clone(), regular(3), fu(60), &rules);
+        consider(&mut best, candidates[1].clone(), regular(4), fu(30), &rules);
         let winner = best.as_ref().unwrap();
         assert_eq!(winner.base_points(), 1920);
         assert_eq!(winner.han.total_han(), Some(4));
 
-        consider(&mut best, &candidates[0], regular(5), fu(30), &rules);
-        consider(&mut best, &candidates[1], regular(5), fu(40), &rules);
+        consider(&mut best, candidates[0].clone(), regular(5), fu(30), &rules);
+        consider(&mut best, candidates[1].clone(), regular(5), fu(40), &rules);
         assert_eq!(best.as_ref().unwrap().fu.scoring_fu(), Some(40));
 
         let mut best = None;
-        for candidate in &candidates {
-            consider(&mut best, candidate, regular(13), fu(30), &rules);
+        for candidate in candidates.iter().rev() {
+            consider(&mut best, candidate.clone(), regular(13), fu(30), &rules);
         }
         assert_eq!(best.as_ref().unwrap().candidate, candidates[0]);
         consider(
             &mut best,
-            &candidates[1],
+            candidates[1].clone(),
             HanResult::Yakuman {
                 items: vec![YakumanItem {
                     yakuman: Yakuman::Daisangen,

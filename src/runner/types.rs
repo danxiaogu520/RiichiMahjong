@@ -183,10 +183,17 @@ pub struct SeatPrompt {
 }
 
 impl SeatPrompt {
-    pub(super) fn current(engine: &Engine, seat: Seat) -> Option<Self> {
-        let NextStep::Choose { window_id, .. } = engine.next() else {
+    pub(super) fn current(engine: &Engine, seat: Seat, next: &NextStep) -> Option<Self> {
+        let &NextStep::Choose {
+            window_id,
+            ref pending,
+        } = next
+        else {
             return None;
         };
+        if !pending[seat] {
+            return None;
+        }
         engine.options(window_id, seat).map(|options| Self {
             window_id,
             options: options.into(),
@@ -309,9 +316,12 @@ impl Subscriber {
         !self.tx.is_closed()
     }
 
-    pub(super) fn deliver(&self, update: &SeatUpdate) -> bool {
-        match self.tx.try_send(update.clone()) {
-            Ok(()) => true,
+    pub(super) fn deliver(&self, update: impl FnOnce() -> SeatUpdate) -> bool {
+        match self.tx.try_reserve() {
+            Ok(slot) => {
+                slot.send(update());
+                true
+            }
             Err(mpsc::error::TrySendError::Closed(_)) => false,
             Err(mpsc::error::TrySendError::Full(_)) => {
                 self.lagged.store(true, Ordering::Release);

@@ -5,6 +5,8 @@ mod index;
 mod projection;
 mod types;
 mod validate;
+#[cfg(feature = "runner")]
+pub(crate) use codec::{decode_and_replay, encode_line_into};
 pub use codec::{
     decode_archived_json, decode_json, decode_jsonl, decode_jsonl_recovering_tail, decode_line,
     encode_archived_json, encode_json, encode_jsonl, encode_line, RecoveredJsonl,
